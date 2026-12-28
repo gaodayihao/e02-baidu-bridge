@@ -10,19 +10,21 @@
 - 与 E02 真机系统版本完全一致（Android 9 / API 28），不会踩 Android 11+ 包可见性、后台限制、前台服务类型等额外坑。
 - 百度 `22.2.1` 仅包含 `armeabi-v7a` 原生库：
   - 在 x86/x86_64 模拟器上优先选择带 **ARM 兼容转译（libhoudini / ndk_translation）** 的 Android 9 镜像（如部分带 Google Play / 第三方模拟器 Android 9 镜像）；
-  - 或在安装前实测 `adb install BaiduMapForAuto_AndroidPhone_x320001.apk`，确认无 `INSTALL_FAILED_NO_MATCHING_ABIS` 且能进入主地图。
+  - 安装前实测 `adb install BaiduMapForAuto_AndroidPhone_x320001.apk`，确认无 `INSTALL_FAILED_NO_MATCHING_ABIS` 且能进入主地图。
 
 ### 模拟 `LbsPackageValidator` 放行（二选一）
 1. **推荐（贴近真机）**：模拟器开启 Root + 安装 LSPosed，写一行调试 Hook 放行 `LbsPackageValidator.checkSignature(int)`（或把 `mock-host` 放到 `/system/priv-app` 并用模拟器的平台签名/UID 1000 运行）。
 2. **最省事（仅本地测试）**：仅用于家里调试，将测试用百度 APK 的 `LbsPackageValidator.checkSignature` 临时改为返回 `true` 重签；**上车时仍使用未修改的官方原包**。
 
 ### `mock-host/` 联调面板设计
-- **指令区**：模拟“导航到 XX”、“搜索加油站”、“取消导航”、“静音/取消静音”、“回后台”按钮。
-- **状态/日志区**：实时打印 `LBSApiService` 连接状态、AES-GCM 握手结果、`TurnInfo`、`RemainInfo`、`LaneInfo`、`SpeedLimit`、`CameraInfo` 原始 JSON 与转换后的 E02 `MapGuideInfo`。
+- **指令区**：模拟“导航到 XX”（`route_plan`）、“搜索加油站”（`request_keyword_search`，验证同步 `taskId` + 异步 `onEvent`）、“取消导航”、“静音/取消静音”（`set_ttsopen` 纯字符串 `"true"`/`"false"`）、“回后台”。
+- **状态/日志区**：实时打印 `LBSApiService` 连接状态、AES-GCM 握手结果、`cookie == pid` 匹配验证、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、`SpeedLimit`、`CameraInfo` 原始 JSON 与转换后的 E02 目标模型。
 - **双 `SurfaceView` 预览区**（按 E02 真机分辨率等比缩放）：
-  - 仪表盘预览：`1280 × 480`（可切换测试 `drawMutiScreenMap` 与 `drawHUDMap`，验证元素叠加与车标偏移）
-  - 桌面卡片预览：`1120 × 642`（测试 `drawMutiScreenMap` 及销毁/重建生命周期）
-- **模拟定位**：使用模拟器内置 GPS 路由回放，或 adb `geo fix` 推送坐标驱动真实 TBT 与车道线变化。
+  - **仪表盘预览（`1280 × 480`）**：使用 **`drawHUDMap`**（`HudMapConfig`，验证 `offsetY`/`offsetX`/`mapLevel` 与元素显隐）；
+  - **桌面卡片预览（`1120 × 642`）**：使用 **`drawCoDriveMap`**（`CoDriveMapConfig`，验证 `customDpi`、`dayNightMode`、帧率控制与销毁/重建生命周期）。
+  - > **注意：不要使用 `drawMutiScreenMap`**，该接口在百度 `22.2.1` 中是无渲染器空壳（必黑屏）。
+- **并发压测**：验证 `drawHUDMap` 与 `drawCoDriveMap` 能否同时流畅输出两个独立 `Surface`。
+- **模拟定位**：使用模拟器内置 GPS 路由回放，或 `adb geo fix` 推送坐标驱动真实 TBT 与车道线变化。
 
 ---
 
@@ -41,8 +43,8 @@
 - 车机已装 Magisk：开启 **Zygisk**，刷入支持 **Android 9 (API 28)** 的 LSPosed 版本（如官方 1.9.2 或维护中的兼容分支）。
 - 模块作用域勾选：
   - `ecarx.naviservice`（`XSFNaviService`）
-  - 视实车验证项 #1 结果决定是否同时勾选 `com.baidu.naviauto`（用于放行 `LbsPackageValidator`）
-  - M3 如需介入卡片 UI，再按需勾选 `NaviServiceUi`
+  - `com.baidu.naviauto`（用于必要时放行 `LbsPackageValidator`）
+  - 如自建仪表 `Presentation` 放在独立宿主 App 中，则无需修改 `NaviServiceUi`；M3 卡片控制均在 `ecarx.naviservice` 内的 `MapSurfaceManager`（事件 `3105`）完成。
 
 ### 5 秒热更新循环（无需重启车机）
 通过笔记本或小米平板 8（Termux / 甲壳虫 ADB）连接车机热点后：
@@ -57,7 +59,7 @@ adb shell am force-stop ecarx.naviservice
 adb shell am force-stop com.baidu.naviauto
 
 # 3. 实时观察日志
-adb logcat -s E02BaiduBridge MapManager DefaultMapMonitor NaviDashboardManager LBSApiService MapAidlService
+adb logcat -s E02BaiduBridge MapManager MapSurfaceManager DefaultMapMonitor NaviDashboardManager LBSApiService MapAidlService
 ```
 
 ### 应急回退
