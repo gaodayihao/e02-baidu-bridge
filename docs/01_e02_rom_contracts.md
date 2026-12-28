@@ -77,7 +77,7 @@
 已确定采用**方案 A（彻底冻结非当前地图）**，同一时刻系统内仅允许一个地图存活与冷启动，耦合最低、零后台偷跑：
 
 - **切换：高德 → 百度**（模块 UI 通过 Magisk `su` 自动执行）：
-  1. 持久化写入模块状态：`active_map = baidu`；
+  1. 持久化写入模块状态：`active_map = baidu`，**并同步设置系统默认地图为百度**（调用 `DefaultSettingAPI.setDefaultApp("map", "baidumap")` 写入底层持久化 + 同步 `naviservice_cache.xml` 中 `naviservice_defaultmap_key = 1`，确保语音助手、桌面与各系统组件一致认知，同时保留模块 Hook 兜底防止被覆盖）；
   2. 彻底冻结并关停高德（保留全部离线地图、收藏夹与登录数据，桌面图标暂隐）：
      ```bash
      pm disable-user --user 0 com.autonavi.amapauto
@@ -94,7 +94,7 @@
      ```
      `NaviServiceUi`（`NaviWidgetService.java` L113–L116）检测到重连后会自动重发 `WidgetSurfaceModel` 并刷新桌面卡片标题、状态与底图。
 - **切换：百度 → 高德**（完全对称逆向执行）：
-  1. 持久化写入模块状态：`active_map = amap`；
+  1. 持久化写入模块状态：`active_map = amap`，**并同步将系统默认地图切回高德**（`DefaultSettingAPI.setDefaultApp("map", "amap")` + 同步 `naviservice_defaultmap_key = 0`）；
   2. `pm disable-user --user 0 com.baidu.naviauto && am force-stop com.baidu.naviauto`；
   3. `pm enable com.autonavi.amapauto`；
   4. `am force-stop ecarx.naviservice`（恢复原厂高德接管与卡片刷新）。

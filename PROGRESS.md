@@ -51,7 +51,7 @@
 
 - [ ] 实车安装 Magisk Zygisk + LSPosed（API 28 兼容版）
 - [ ] 验证调用权限策略（见下方待验证项 #1）
-- [ ] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切到百度时经 `su` 执行 `pm disable-user --user 0 com.autonavi.amapauto` + `am force-stop com.autonavi.amapauto` → `pm enable com.baidu.naviauto` + 拉起 `ForeGroundBroadcastExposeService` → `am force-stop ecarx.naviservice` 自动触发 `NaviServiceUi` 刷新卡片（切回高德完全对称逆向执行）
+- [ ] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换时同步设置系统默认地图（`DefaultSettingAPI.setDefaultApp("map", "baidumap" / "amap")` + 同步 `naviservice_defaultmap_key`）并写入模块状态；切到百度时经 `su` 执行 `pm disable-user --user 0 com.autonavi.amapauto` + `am force-stop com.autonavi.amapauto` → `pm enable com.baidu.naviauto` + 拉起 `ForeGroundBroadcastExposeService` → `am force-stop ecarx.naviservice` 自动触发 `NaviServiceUi` 刷新卡片（切回高德完全对称逆向执行）
 - [ ] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `cf.j(int)` / `k.java` / `j.java` 事件 `2104` / `bh.a` / `bh.b`）
 - [ ] 基于百度 `22.2.1` 枚举重新编写 `turnKind (int) -> E02 TurnId` 和 `LaneItem -> E02 LaneId` 映射器 + JVM 单元测试（参照原厂 `b.java` 目标值表）
 - [ ] 实车验证：直接喊“导航到 XX”、取消导航、仪表与桌面卡片 TBT 箭头/路名/ETA/车道线
