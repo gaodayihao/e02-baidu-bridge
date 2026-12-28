@@ -26,6 +26,7 @@
   - 修正 `setSDKEventListener(listener, pid)` 必须等于 `APIRequest.pid` 及 `remove_*` 复用 `requestId` 约束
   - 补充 `GCMParameterSpec(128, iv)` 跨平台规范及 6 个核心 Action 的精确 JSON Schema
   - 更正 `b.java` 不可直接复用于百度 `22.2.1`（`int turnKind` & 结构化 `LaneItem`），仅作 E02 目标值参考
+- [x] **实刷破解包核验（`吉利车机破解包-313.zip`）**：与原厂 ROM 逐项 SHA-256 比对，确认 `boot.img` 已集成 Magisk，`build.prop`、`XSFNaviService`、`NaviServiceUi`、`XSFEASVRService`、`Gaode.apk` **全部字节级完全一致**，仅 `XCLauncher3.apk` 脱壳重签（仍保留百度/高德/卡片支持）、移除 `OTA.apk`、新增 `Settings.apk` 与 `com.ecarx.qq.tool`
 - [x] 初始化 `E:\learn\e02-baidu-bridge` 与 Git 仓库，沉淀 `docs/` 规范文档
 
 ---

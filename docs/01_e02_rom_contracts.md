@@ -16,6 +16,23 @@
 | 桌面卡片 / 桌面 | `NaviServiceUi` / `XCLauncher3` |
 | 语音助手 | `XSFEASVRService` + `GKAIServiceUI`（小咖语音） |
 
+### 1.1 实刷破解包 `吉利车机破解包-313.zip` 兼容性核验（已通过）
+
+已直接解包比对 `D:\BaiduNetdiskDownload\吉利车机破解包-313.zip`（与原厂 `SW0SS130205H6CTH.00313` 逐项 SHA-256 核验）：
+
+| 组件 / 文件 | 与原厂 ROM 对比结果 | 对本项目影响 |
+| --- | --- | --- |
+| `boot.img` | Ramdisk 已集成 **Magisk**（命中 `magisk` / `.backup` / `overlay.d`） | 可直接开启 Zygisk + 安装 LSPosed |
+| `build.prop` | **字节级完全一致**（3753B） | 环境/API 28 参数无变化 |
+| `XSFNaviService.apk` / `.vdex` / `.odex` | **字节级完全一致** | 所有 M2/M3 核心 Hook 点 **100% 有效** |
+| `NaviServiceUi.apk` / `.vdex` | **字节级完全一致** | 桌面卡片事件总线与 `3105` 显隐逻辑 **100% 有效** |
+| `XSFEASVRService.apk` | **字节级完全一致** | 语音助手 OpenAPI 与 `XkMapManager` **100% 有效** |
+| `Gaode.apk` | **字节级完全一致**（170,338,707B） | 原厂高德兜底逻辑无变化 |
+| `XCLauncher3.apk` | **已脱壳重签**（移除 `vdex`，注入 `classes.dex`/`classes2.dex`，改动 `AndroidManifest.xml` 与 `resources.arsc`） | 仍完整保留 `com.baidu.naviauto`、`com.autonavi.amapauto`、`ecarx.naviservice` 与 `Widget` 支持，不影响本项目 |
+| 其他 APK 增删 | 删除 `app/OTA/OTA.apk`；新增 `priv-app/Settings/Settings.apk`、`app/com.ecarx.qq.tool/base.apk` | 防 OTA 误升级，不影响导航桥接 |
+
+> 结论：**当前实车刷入的 `吉利车机破解包-313.zip` 与本文档全部 Hook 契约 100% 兼容，可放心按计划推进。**
+
 ---
 
 ## 2. 真机副屏尺寸与渲染机制（极关键！）
