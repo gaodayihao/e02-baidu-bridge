@@ -118,6 +118,19 @@
 | **整张动态底图**（道路 / 车标 / 红绿灯倒计时） | `MapSurfaceView` 地图渲染 | M3 喂给百度 **`drawCoDriveMap("widget", surface, config)`**；注意车标应通过 **`coDriveSetMapOffset(x, y)`** 偏移到**右下方安全区（约 75% 宽、65% 高处）**，避开左侧 TBT 卡片与路口图 |
 | **左下角红框（路口放大图）** | 地图侧自绘 | `drawCoDriveMap` 纯底图不含路口放大图；如需还原该区域，M3 可在 `NaviServiceUi` 卡片左下角可选叠加小 `SurfaceView` 并喂给百度 **`drawHUDEnlarge`** |
 
+### 5.2 仪表盘实拍参考与避让坐标（`1280 × 480`）
+
+![仪表盘飞屏实拍参考](assets/cluster_ref.jpg)
+
+- **车机原厂绘制（避让区）**：
+  - **顶部**：时间、居中媒体卡片、温度；
+  - **底部**：电量、`READY`、`AUTO HOLD`、续航、车速；
+  - **右侧**：驾驶模式、挡位（`R N D`），以及**原厂 TBT 卡片**（转向箭头 / 距离 / 下一路名 / 剩余公里时间，由 M2 喂给 `NaviDashboardManager` 驱动）。
+- **桥接侧自建 `1280 × 480` `Presentation` 三层布局**：
+  1. **全屏底层**：`SurfaceView` 喂给百度 **`drawCoDriveMap("cluster", ...)`**，车标居中偏下（约 `x ≈ 50%`、`y ≈ 65%`），避开顶部媒体卡片与底部状态栏；
+  2. **左侧红框（路口放大图）**：独立小 `SurfaceView` 放置在 **`x ≈ 150~450`、`y ≈ 105~345`**（约 `300 × 240`），喂给百度 **`drawHUDEnlarge`** 自动绘制官方路口放大图；
+  3. **右上红框（车道线）**：独立 Android 车道条控件放置在原厂 TBT 卡片正上方（**`x ≈ 830~1125`、`y ≈ 58~140`**），监听百度 `LaneInfoParam` 绘制，车道数 ≥ 7 时自动等比缩小图标，彻底避免截断。
+
 ---
 
 ## 6. TurnId / LaneId 映射注意事项（已更正）
