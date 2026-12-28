@@ -61,7 +61,7 @@
 
 ## M3 任务清单
 
-- [ ] 接通桌面卡片实时底图（`1120×642`，确认对应 ICON 桌面小卡片尺寸；实现时动态读取 `WidgetSurfaceModel` 宽高以兼容大卡片）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` / `drawHUDMap`
+- [ ] 接通桌面卡片实时底图（`1120×642`，确认对应 ICON 桌面小卡片尺寸；实现时动态读取 `WidgetSurfaceModel` 宽高以兼容大卡片）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` 并调用 **`coDriveSetMapOffset(x, y)`** 将车标偏移至右下方安全区（约 75% 宽、65% 高）；如需还原左下角路口放大图红框，可选叠加小 `SurfaceView` 喂给 `drawHUDEnlarge`
 - [ ] 实现并验证实车**冷启动**：开机后台自动拉起 `ForeGroundBroadcastExposeService` + 绑定 `LBSApiService`，订阅 `isEngineInit == true` 后直接触发卡片 `drawCoDriveMap` 渲染（无需手动打开百度地图即可卡片出图 + 直接语音导航）
 - [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`，底层铺满 `SurfaceView` 喂给 **`drawCoDriveMap`**（可选 `drawHUDMap`），侧边叠加小 `SurfaceView` 喂给 **`drawHUDEnlarge`** 显示百度官方路口放大图，顶部/右上叠加自绘 Android 车道线控件（监听 `LaneInfoParam`，自由宽度避免 7 车道截断），**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**
 - [ ] 验证冷启动、前后台切换、熄火休眠唤醒、切回高德兜底时的 Surface 与 Presentation 生命周期

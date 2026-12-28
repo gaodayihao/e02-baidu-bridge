@@ -106,6 +106,18 @@
   - TBT 信息走统一内部事件总线 `5001~5010`，无需修改 `NaviServiceUi` 即可显示百度诱导文字/箭头；但实时底图必须等 `XSFNaviService` 发出事件 **`3105`**（`showSurfaceView = true`）才会显示。
   - **分辨率备注**：`1120 × 642` 已由用户确认对应当前 ICON 桌面**小卡片**分辨率；M3 实现时仍应动态读取 `WidgetSurfaceModel` 传入的实际宽高以兼容不同桌面卡片布局。
 
+### 5.1 桌面卡片实拍参考与五层分工（`1120 × 642`）
+
+![ICON 桌面导航卡片实拍参考](assets/desktop_card_ref.jpg)
+
+| 图层 / 区域 | 绘制方 | 切至百度 `22.2.1` 后的实现方式 |
+| --- | --- | --- |
+| **左上角标题**（“高德地图”） | `NaviServiceUi` 原生 | M2 切到 `MapVendor=1` 后原厂自动切换显示百度 |
+| **左上黑框 TBT 卡片**（转向箭头 / 距离 / 下一路名 / 剩余公里 / 退出 / 静音） | `NaviServiceUi` 原生 | M2 将百度 `TurnInfo` + `RemainInfo` 转喂给 `XSFNaviService`，原厂自动渲染（独立于底图 Surface） |
+| **右上角车道线**（5 个箭头） | `NaviServiceUi` 原生 | M2 将百度 `LaneInfoParam` 转换为 E02 `MapLanesInfo`；即使底图异常消失，TBT 卡片与车道线仍会保留 |
+| **整张动态底图**（道路 / 车标 / 红绿灯倒计时） | `MapSurfaceView` 地图渲染 | M3 喂给百度 **`drawCoDriveMap("widget", surface, config)`**；注意车标应通过 **`coDriveSetMapOffset(x, y)`** 偏移到**右下方安全区（约 75% 宽、65% 高处）**，避开左侧 TBT 卡片与路口图 |
+| **左下角红框（路口放大图）** | 地图侧自绘 | `drawCoDriveMap` 纯底图不含路口放大图；如需还原该区域，M3 可在 `NaviServiceUi` 卡片左下角可选叠加小 `SurfaceView` 并喂给百度 **`drawHUDEnlarge`** |
+
 ---
 
 ## 6. TurnId / LaneId 映射注意事项（已更正）
