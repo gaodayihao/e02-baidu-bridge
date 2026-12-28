@@ -27,6 +27,8 @@
   - 补充 `GCMParameterSpec(128, iv)` 跨平台规范及 6 个核心 Action 的精确 JSON Schema
   - 更正 `b.java` 不可直接复用于百度 `22.2.1`（`int turnKind` & 结构化 `LaneItem`），仅作 E02 目标值参考
 - [x] **实刷破解包核验（`吉利车机破解包-313.zip`）**：与原厂 ROM 逐项 SHA-256 比对，确认 `boot.img` 已集成 Magisk，`build.prop`、`XSFNaviService`、`NaviServiceUi`、`XSFEASVRService`、`Gaode.apk` **全部字节级完全一致**，仅 `XCLauncher3.apk` 脱壳重签（仍保留百度/高德/卡片支持）、移除 `OTA.apk`、新增 `Settings.apk` 与 `com.ecarx.qq.tool`
+- [x] **实车语音链路验证（百度 `20.1.7`）**：连续打开百度 3 次后默认路由已切至 `MapVendor=1`（喊“回家”报未设置家而非走高德）；喊“百度地图导航到 xxx”穿透云端 NLU 直达 `BaiduMapProxy`（仅因 `20.1.7` 移除老版 `NaviautoAPIService` 报“SDK 错误”），确认语音两步流程（后台 `searchByKeyword` → 选定后 `routePlanOrNavi`）与文档判断完全一致
+- [x] **百度 `22.2.1` 冷启动（Cold Boot）机制核验**：确认 `BABootReceiver`、`ForeGroundBroadcastExposeService`（`exported=true`、`extra_from_external=true`）、`FGSStarterActivity`、`add_on_engine_init_status_listener` 与 `lbsOpenMapCacheListener`（自动 `openMap()` 并缓存 `route_plan`），无需魔改 APK 即可实现开机无界面后台初始化与冷启动出图
 - [x] 初始化 `E:\learn\e02-baidu-bridge` 与 Git 仓库，沉淀 `docs/` 规范文档
 
 ---
@@ -41,6 +43,7 @@
 - [ ] 实现 6 个核心 Action 的数据模型（`route_plan`、`request_keyword_search` 异步回调、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、基础类型 `PrimitiveDataParser`）
 - [ ] 在 `mock-host/` 实现测试面板：发起算路/关键词搜索/取消导航/静音，实时显示 TBT / ETA / 车道线 / 限速回调日志
 - [ ] 在 `mock-host/` 实现双 `SurfaceView`（`1280×480` + `1120×642`）+ 路口图小 `SurfaceView`，**主力使用双 `surfaceTag` 的 `drawCoDriveMap` + `drawHUDEnlarge`**（可选对比 `drawHUDMap`，勿用空壳 `drawMutiScreenMap`）验证并发渲染、帧率与销毁重建
+- [ ] 在 `mock-host/` 验证**冷启动（Cold Boot）**：`am force-stop com.baidu.naviauto` 后仅绑定 `LBSApiService` / 启动 `ForeGroundBroadcastExposeService`（带 `extra_from_external=true`），确认无需打开 `MapsActivity` 即可收到 `isEngineInit == true`、发起后台 `request_keyword_search` 并让 `drawCoDriveMap` 正常出图
 
 ---
 
@@ -58,7 +61,8 @@
 
 ## M3 任务清单
 
-- [ ] 接通桌面卡片实时底图（`1120×642`）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` / `drawHUDMap`
+- [ ] 接通桌面卡片实时底图（`1120×642`，确认对应 ICON 桌面小卡片尺寸；实现时动态读取 `WidgetSurfaceModel` 宽高以兼容大卡片）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` / `drawHUDMap`
+- [ ] 实现并验证实车**冷启动**：开机后台自动拉起 `ForeGroundBroadcastExposeService` + 绑定 `LBSApiService`，订阅 `isEngineInit == true` 后直接触发卡片 `drawCoDriveMap` 渲染（无需手动打开百度地图即可卡片出图 + 直接语音导航）
 - [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`，底层铺满 `SurfaceView` 喂给 **`drawCoDriveMap`**（可选 `drawHUDMap`），侧边叠加小 `SurfaceView` 喂给 **`drawHUDEnlarge`** 显示百度官方路口放大图，顶部/右上叠加自绘 Android 车道线控件（监听 `LaneInfoParam`，自由宽度避免 7 车道截断），**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**
 - [ ] 验证冷启动、前后台切换、熄火休眠唤醒、切回高德兜底时的 Surface 与 Presentation 生命周期
 - [ ] 调优仪表/卡片缩放等级（`mapLevel`）、DPI（`customDpi`）、车标偏移（`offsetX`/`offsetY`）、帧率及元素显隐，避免与原厂仪表 UI 重叠
@@ -70,8 +74,8 @@
 1. **`XSFNaviService`（`ecarx.naviservice`）是否以系统签名放行 `LbsPackageValidator`？**
    - 已知 `XSFNaviService` Manifest 未声明 `android.uid.system`（属 `priv-app`）。
    - 方案备选：若其签名非 ROM `android` 平台签名，直接在 LSPosed 模块中勾选 `com.baidu.naviauto` Hook `LbsPackageValidator.checkSignature(int)` 放行指定 UID（或走独立 UID 1000 守护进程中转）。
-2. **小咖语音云端 NLU 是否支持“用百度导航到 XX”？**
-   - 客户端 `XkMapManager` 已映射 `"百度" -> 1`，但不确定云端是否拦截。日常高频指令“导航到 XX”走默认地图路由，不受此限制。
+2. ~~**小咖语音云端 NLU 是否支持“用百度导航到 XX”？**~~ **（已实车验证通过 ✅）**
+   - 2026-12-28 实车测试百度 `20.1.7`：喊“百度地图导航到 xxx”未在云端被拦截，已成功穿透至 `XSFNaviService` 的 `BaiduMapProxy`（因 `20.1.7` 同样移除老版 `NaviautoAPIService` 而在 `searchByKeyword` 阶段报“SDK 错误”）；喊“回家”也已正确路由至 `MapVendor=1`（报“未设置家”而非高德的家）。
 3. **百度 `22.2.1` 在 E02 上是否开箱即走 12 声道？**
    - `BAAudioDelegate` 支持配置 `AudioAttributes` 且异常回退为 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (12)`；需实车确认默认状态及与音乐/蓝牙电话混音效果。
 4. **多屏离屏渲染并发与性能（双 `drawCoDriveMap` + `drawHUDEnlarge`）**

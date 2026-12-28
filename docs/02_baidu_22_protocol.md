@@ -289,3 +289,22 @@ Package: `com.baidu.naviauto.imaplbs.bean.CoDriveMapConfig`
 - 默认通过 `AudioAttributes.Builder().setUsage(usage).setContentType(contentType).build()` 播放，参数读取自应用设置项（资源中自带 `ba_setting_audio_channel_option` / `tv_current_audio_channel` 设置 UI）。
 - 异常回退默认即为 **`USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (12)` + `CONTENT_TYPE_SPEECH (1)`**。
 - 仅在硬编码识别为 `BYD`（legacy stream 15）或 `qti EX11`（legacy stream 3）时走特殊分支，E02 不会命中。
+
+---
+
+## 6. 冷启动与后台无界面初始化机制（Cold Boot）
+
+> 无需像高德民间版那样硬改 APK 静态配置或移植 `.so`，**百度 `22.2.1` 本身已具备后台拉起、引擎初始化与无界面离屏渲染的完整组件**：
+
+1. **开机自启与后台保活（`BABootReceiver` + `ForeGroundBroadcastExposeService`）**
+   - `com.baidu.autocar.autostart.logic.listener.BABootReceiver` 已监听 `BOOT_COMPLETED` / `QUICKBOOT_POWERON`，在开启“开机后台巡航”（`BootBgCruise`）开关时会启动 `ForeGroundBroadcastExposeService`。
+   - 即使不依赖百度自身开关，我们的桥接侧也可以在开机时**直接拉起** `com.baidu.naviauto.ForeGroundBroadcastExposeService`（`android:exported="true"`，带 `extra_from_external = true`；或通过 `FGSStarterActivity` 的 `com.baidu.naviauto.ACTION_START_FGS` 启动），它会执行 `startForeground(99910002, ...)` 并保持进程存活，同时触发 `MapApplication.onCreate()` 在后台初始化地图引擎，**全程不打开 `MapsActivity` 前台界面**。
+   - 绑定 `LBSApiService` 本身也会唤醒 `com.baidu.naviauto` 进程。
+2. **判断引擎就绪（`noEngineFunction`）**
+   - `is_engine_init` 和 `add_on_engine_init_status_listener` 属于 `FunctionClassification.noEngineFunction`，可在引擎初始化完成前直接调用/订阅。
+3. **桌面卡片冷启动（无前台界面直接出图）**
+   - `MapCoDriveHandler.setSurface(...)` 内置 `pendingSetSurfaces`（10 秒超时缓冲），`OffScreenHudImpl.zd(...)` 也支持延迟初始化。
+   - **最佳实践**：桥接侧先订阅 `add_on_engine_init_status_listener`，一旦收到 `isEngineInit == true` 回调，立即调用 `drawCoDriveMap("widget", widgetSurface, config)`，即可在**从未打开过百度主界面**的情况下让桌面卡片直接出实时动态地图。
+4. **语音导航冷启动（无界面先搜索，选定后再自动拉起）**
+   - `isEngineInit == true` 后即可直接发起后台 `request_keyword_search`，小咖语音可无界面弹出候选地址列表；
+   - 等用户选定地址发出 `route_plan`（属于 `FunctionClassification.mapInitFunction`）时，`LBSApiService.lbsOpenMapCacheListener` 会**自动调用 `openMap()` 拉起 `MapsActivity`、缓存本次请求，并在主界面就绪后自动执行算路开始导航**。

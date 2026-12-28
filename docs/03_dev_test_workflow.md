@@ -26,6 +26,7 @@
   - **桌面卡片预览（`1120 × 642`）**：使用 **`drawCoDriveMap`**（`surfaceTag = "widget"`，验证双 `surfaceTag` 并发与销毁/重建生命周期）。
   - > **注意：不要使用 `drawMutiScreenMap`**，该接口在百度 `22.2.1` 中是无渲染器空壳（必黑屏）。
 - **并发压测**：验证双 `surfaceTag` 的 `drawCoDriveMap` + `drawHUDEnlarge` 同时持有独立 `Surface` 时的流畅度与显存占用。
+- **冷启动验证（Cold Boot）**：执行 `adb shell am force-stop com.baidu.naviauto` 后，**不手动打开百度 App**，仅通过 `mock-host` 启动 `ForeGroundBroadcastExposeService`（`extra_from_external = true`）并绑定 `LBSApiService`，验证收到 `isEngineInit == true` 后可直接完成后台 `request_keyword_search` 与桌面卡片 `drawCoDriveMap` 无界面出图，以及发送 `route_plan` 时是否自动 `openMap()` 拉起导航。
 - **模拟定位**：使用模拟器内置 GPS 路由回放，或 `adb geo fix` 推送坐标驱动真实 TBT 与车道线变化。
 
 ---

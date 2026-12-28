@@ -94,10 +94,17 @@
 - **语音助手（`XSFEASVRService`）**：
   - `com.ecarx.xiaoka.service.openapi.XkMapManager` 中 `getMapVendorValue()` 原生映射 `"百度" -> 1`、`setIntentMapVendor()` 支持 `NaviMapType` 枚举值 `2 -> 1`。
   - `XkNaviLogic` 全部走 ECARX 统一 OpenAPI，不写死高德。
+  - **两步式后台交互流程（核验自 `XkNaviLogic.java` L423–L426、L724–L736）**：
+    1. **第一步（后台搜地址，不弹地图界面）**：喊“导航到 XXX”时，小咖语音立刻通过 `XSFNaviService` 调用 `searchByKeyword`，静默访问地图后台 AIDL 获取 `RspPoiResult`，因此在语音助手里展示候选地址列表（“你要去哪一个？”）；
+    2. **第二步（选完地址才拉起地图）**：用户选定目标后，小咖语音才调用 `routePlanOrNavi`，将地图切到前台发起算路与导航。
+  - **实车验证记录（百度 `20.1.7`）**：
+    - 连续打开百度 3 次后（ICON 桌面下未见弹窗，但路由已切为 `MapVendor = 1`），喊 **“回家”** 回复“没有设置家的地点”（而非高德已设的家），证实默认地图路由生效；
+    - 喊 **“百度地图导航到 xxx”** 播报“……SDK 错误”，证实 **小咖语音云端 NLU 未拦截“百度地图”指令**，请求已穿透到 `XSFNaviService` 的 `BaiduMapProxy`（仅因 `20.1.7` 也已移除老版 `NaviautoAPIService`，在第一步 `searchByKeyword` 报错）。
   - 直接喊 **“导航到 XX”**（不指定地图名）时，由 `XSFNaviService` 的默认地图路由。
 - **桌面卡片（`NaviServiceUi`）**：
   - `com.ecarx.naviwidget.a.ao` 与 `XCLauncher3` 均识别 `com.baidu.naviauto`（`MapVendor=1`）。
   - TBT 信息走统一内部事件总线 `5001~5010`，无需修改 `NaviServiceUi` 即可显示百度诱导文字/箭头；但实时底图必须等 `XSFNaviService` 发出事件 **`3105`**（`showSurfaceView = true`）才会显示。
+  - **分辨率备注**：`1120 × 642` 已由用户确认对应当前 ICON 桌面**小卡片**分辨率；M3 实现时仍应动态读取 `WidgetSurfaceModel` 传入的实际宽高以兼容不同桌面卡片布局。
 
 ---
 
