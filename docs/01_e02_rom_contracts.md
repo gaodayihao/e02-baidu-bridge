@@ -72,6 +72,33 @@
 4. 车机设置 UI 未开放默认地图入口，但 `i.java` 内置隐藏弹窗：连续打开非默认地图 **3 次**后触发 `DefaultMapChanedModel`（7 天最多一次）。
 5. **正确模块接管方案**：在 LSPosed 中同时拦截 `k.java` / `j.java` 的事件 `2104` 同步，并覆盖 `cf.c()`、`cf.c(int)`、`cf.f()`（以及同步更新 `cf.j(int)` / `cf.g`），统一由模块切换开关决定返回 `0`（高德）或 `1`（百度）。
 
+### 3.3 单地图互斥切换方案 A（防 E02 内存不足与冷启动冲突）
+
+已确定采用**方案 A（彻底冻结非当前地图）**，同一时刻系统内仅允许一个地图存活与冷启动，耦合最低、零后台偷跑：
+
+- **切换：高德 → 百度**（模块 UI 通过 Magisk `su` 自动执行）：
+  1. 持久化写入模块状态：`active_map = baidu`；
+  2. 彻底冻结并关停高德（保留全部离线地图、收藏夹与登录数据，桌面图标暂隐）：
+     ```bash
+     pm disable-user --user 0 com.autonavi.amapauto
+     am force-stop com.autonavi.amapauto
+     ```
+  3. 启用百度并后台无界面冷启动初始化引擎：
+     ```bash
+     pm enable com.baidu.naviauto
+     # 拉起 com.baidu.naviauto.ForeGroundBroadcastExposeService (extra_from_external=true)
+     ```
+  4. 重启导航中枢（约 1~2 秒，无需重启车机）：
+     ```bash
+     am force-stop ecarx.naviservice
+     ```
+     `NaviServiceUi`（`NaviWidgetService.java` L113–L116）检测到重连后会自动重发 `WidgetSurfaceModel` 并刷新桌面卡片标题、状态与底图。
+- **切换：百度 → 高德**（完全对称逆向执行）：
+  1. 持久化写入模块状态：`active_map = amap`；
+  2. `pm disable-user --user 0 com.baidu.naviauto && am force-stop com.baidu.naviauto`；
+  3. `pm enable com.autonavi.amapauto`；
+  4. `am force-stop ecarx.naviservice`（恢复原厂高德接管与卡片刷新）。
+
 ---
 
 ## 4. `XSFNaviService` 核心 Hook 点清单
