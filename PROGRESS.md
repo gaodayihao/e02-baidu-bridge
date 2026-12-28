@@ -5,7 +5,7 @@
 | 阶段 | 状态 | 目标 |
 | --- | --- | --- |
 | **M0：逆向调研与协议定稿** | **已完成** | 完成 E02 原厂 ROM 与百度 `22.2.1` 协议分析，**完成零信任敌对审核并修正全部 P0/P1 盲区** |
-| **M1：桌面 Mock 与百度 Core** | **待开始（下一步）** | PC Android 9 模拟器跑通 `LBSApiService` + **`drawHUDMap` / `drawCoDriveMap`** 双屏 `SurfaceView` |
+| **M1：桌面 Mock 与百度 Core** | **待开始（下一步）** | PC Android 9 模拟器跑通 `LBSApiService` + **`drawCoDriveMap`（双 `surfaceTag`）+ `drawHUDEnlarge`**（可选对比 `drawHUDMap`） |
 | **M2：E02 语音 + 切换 + TBT** | 待开始 | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音、TBT 诱导与 12 声道 |
 | **M3：动态底图卡片 + 仪表飞屏** | 待开始 | `MapSurfaceManager` + 事件 `3105` 接通卡片底图；桥接侧自建 `Presentation` 实现仪表全屏投屏 |
 
@@ -20,7 +20,8 @@
 - [x] 从高德 7.5 民间改版 `MultipleScreen.json` 验证真机副屏分辨率（仪表 `1280×480` / 卡片 `1120×642`）及原厂 TBT UI 叠加特性
 - [x] 逆向分析百度车机版 `22.2.1`（`com.baidu.naviauto`），确认 `LBSApiService`、`MapAidlService`、`AES-128-GCM`、`LbsPackageValidator` 及 `BAAudioDelegate`
 - [x] **零信任敌对审核与全部 P0/P1 修正**：
-  - 证实 `drawMutiScreenMap` 为空壳（必黑屏），改用 `drawHUDMap` + `drawCoDriveMap`
+  - 证实 `drawMutiScreenMap` 为空壳（必黑屏）；拆解 `classes4.dex` 确认 `drawCoDriveMap`（`BMAOffscreenMapView` 全量同步主屏、可调帧率/DPI、共享 EGL、多 `surfaceTag` 并发）为双屏主力，`drawHUDMap` 为固定深色 HUD 备选，`drawHUDEnlarge` 为独立路口放大图渲染器
+  - 实车确认帝豪 L Hi-P 仪表固件不渲染车道线和路口放大图，确定 M3 自建 `Presentation` 叠加 `drawHUDEnlarge` 与自由宽度自绘车道线方案
   - 修正 `HudMapConfig` Parcelable 字段顺序（`offsetY` 在 `offsetX` 前）并补全 `CoDriveMapConfig` 13 字段
   - 修正 `setSDKEventListener(listener, pid)` 必须等于 `APIRequest.pid` 及 `remove_*` 复用 `requestId` 约束
   - 补充 `GCMParameterSpec(128, iv)` 跨平台规范及 6 个核心 Action 的精确 JSON Schema
@@ -38,7 +39,7 @@
 - [ ] 实现 `LBSApiService` 绑定（`cookie == pid`）、`on_sync_connect_state` 握手、`AES/GCM/NoPadding`（`GCMParameterSpec(128, iv)` + 允许 Base64 换行）+ JVM 单元测试
 - [ ] 实现 6 个核心 Action 的数据模型（`route_plan`、`request_keyword_search` 异步回调、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、基础类型 `PrimitiveDataParser`）
 - [ ] 在 `mock-host/` 实现测试面板：发起算路/关键词搜索/取消导航/静音，实时显示 TBT / ETA / 车道线 / 限速回调日志
-- [ ] 在 `mock-host/` 实现双 `SurfaceView`（`1280×480` + `1120×642`），**使用 `drawHUDMap` 与 `drawCoDriveMap`**（勿用空壳 `drawMutiScreenMap`）验证双屏离屏渲染与销毁重建
+- [ ] 在 `mock-host/` 实现双 `SurfaceView`（`1280×480` + `1120×642`）+ 路口图小 `SurfaceView`，**主力使用双 `surfaceTag` 的 `drawCoDriveMap` + `drawHUDEnlarge`**（可选对比 `drawHUDMap`，勿用空壳 `drawMutiScreenMap`）验证并发渲染、帧率与销毁重建
 
 ---
 
@@ -57,7 +58,7 @@
 ## M3 任务清单
 
 - [ ] 接通桌面卡片实时底图（`1120×642`）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` / `drawHUDMap`
-- [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`（内嵌 `SurfaceView`）喂给 `drawHUDMap` / `drawCoDriveMap`，**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**
+- [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`，底层铺满 `SurfaceView` 喂给 **`drawCoDriveMap`**（可选 `drawHUDMap`），侧边叠加小 `SurfaceView` 喂给 **`drawHUDEnlarge`** 显示百度官方路口放大图，顶部/右上叠加自绘 Android 车道线控件（监听 `LaneInfoParam`，自由宽度避免 7 车道截断），**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**
 - [ ] 验证冷启动、前后台切换、熄火休眠唤醒、切回高德兜底时的 Surface 与 Presentation 生命周期
 - [ ] 调优仪表/卡片缩放等级（`mapLevel`）、DPI（`customDpi`）、车标偏移（`offsetX`/`offsetY`）、帧率及元素显隐，避免与原厂仪表 UI 重叠
 
@@ -72,5 +73,5 @@
    - 客户端 `XkMapManager` 已映射 `"百度" -> 1`，但不确定云端是否拦截。日常高频指令“导航到 XX”走默认地图路由，不受此限制。
 3. **百度 `22.2.1` 在 E02 上是否开箱即走 12 声道？**
    - `BAAudioDelegate` 支持配置 `AudioAttributes` 且异常回退为 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (12)`；需实车确认默认状态及与音乐/蓝牙电话混音效果。
-4. **`drawHUDMap` 与 `drawCoDriveMap` 同时开启时的性能与并发限制**
-   - M1 在模拟器上重点验证两者能否同时持有独立 `Surface` 并流畅渲染；若实车性能吃紧，再调整 `fpsNavi` / `fpsHome` 或优先保仪表盘。
+4. **多屏离屏渲染并发与性能（双 `drawCoDriveMap` + `drawHUDEnlarge`）**
+   - M1 在模拟器上重点验证两个独立 `surfaceTag` 的 `drawCoDriveMap`（`1280×480` + `1120×642`）及 `drawHUDEnlarge` 同时挂载时的渲染稳定性；若实车性能吃紧，可下调 `fpsNavi` / `fpsHome` 或将卡片/仪表切换为按需启停。

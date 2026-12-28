@@ -3,7 +3,7 @@
 将 **百度地图车机版 `22.2.1+`（`com.baidu.naviauto` / `imaplbs` 新架构）** 通过 **LSPosed 模块** 桥接到 **吉利帝豪 L Hi-P（ECARX E02）** 原厂车机系统，完整打通：
 
 1. **小咖语音助手**（直接喊“导航到 XX”等指令）
-2. **仪表盘飞屏**（`1280 × 480` 桥接自建 `Presentation` 动态底图 + 原厂 TBT / 路名 / ETA / 车道线诱导）
+2. **仪表盘飞屏**（`1280 × 480` 桥接自建 `Presentation`：`drawCoDriveMap` 完整动态底图 + `drawHUDEnlarge` 路口放大图 + 自绘自由宽度车道线 + 原厂 TBT / 路名 / ETA 诱导）
 3. **桌面卡片**（`1120 × 642` 动态地图底图 + 实时 TBT 导航信息）
 4. **高德 / 百度共存与切换**（模块内置 UI 开关，随时一键切回高德兜底，不依赖车机隐藏设置项）
 
@@ -41,7 +41,7 @@ flowchart TB
 
     subgraph BD["百度地图车机版 22.2.1 (com.baidu.naviauto)"]
         LBS["LBSApiService<br/>(IMapAutoAPIService, 205 Action)"]
-        AIDL["MapAidlService<br/>(IMapAidlService)<br/>drawHUDMap / drawCoDriveMap"]
+        AIDL["MapAidlService<br/>(IMapAidlService)<br/>drawCoDriveMap / drawHUDEnlarge / drawHUDMap"]
         TTS["BAAudioDelegate<br/>(导航声道 12)"]
     end
 
@@ -50,7 +50,7 @@ flowchart TB
     NS <--> GLUE
     GLUE <--> CORE
     CORE <-->|AES/GCM/NoPadding| LBS
-    CORE <-->|drawHUDMap / drawCoDriveMap<br/>(禁用空壳 drawMutiScreenMap)| AIDL
+    CORE <-->|drawCoDriveMap / drawHUDEnlarge<br/>(可选 drawHUDMap；禁用空壳 drawMutiScreenMap)| AIDL
     NS -->|DimInteraction TBT| DIM
     GLUE -.->|自建 Presentation 1280×480<br/>f4362a = 桥接包名| DIM
     AIDL -.->|1120×642 卡片底图 Surface| LAUNCHER
@@ -78,6 +78,6 @@ E:\learn\e02-baidu-bridge\
 ## 分阶段路线图
 
 - **M0（已完成）**：逆向调研 E02 原厂 ROM 与百度 `22.2.1` 实包，完成零信任敌对审核并修正全部 P0/P1 协议与架构盲区。
-- **M1（下一步）**：搭建 PC Android 9 (API 28) 模拟器环境，开发 `core/` 与 `mock-host/`，在桌面跑通百度 `22.2.1` AES-GCM 握手、算路/搜索/TBT 回调及 **`drawHUDMap` + `drawCoDriveMap`** 双屏 `SurfaceView`（`1280×480` + `1120×642`）实时渲染。
-- **M2**：开发 `lsposed-module/` 薄胶水层与“高德/百度”切换开关 UI；上车打通语音助手、默认地图与状态机接管、仪表盘与桌面卡片 TBT 诱导信息（箭头/路名/距离/ETA/车道线）及 12 声道验证。
-- **M3**：接通桌面卡片实时底图（Hook `MapSurfaceManager` 放行 `mapVendor=1` + 触发事件 `3105`）与仪表盘全屏地图飞屏（桥接侧自建 `1280×480` `Presentation` 喂给 `drawHUDMap`/`drawCoDriveMap`，`f4362a` 指向承载 `Presentation` 的包名）。
+- **M1（下一步）**：搭建 PC Android 9 (API 28) 模拟器环境，开发 `core/` 与 `mock-host/`，在桌面跑通百度 `22.2.1` AES-GCM 握手、算路/搜索/TBT 回调，以及 **`drawCoDriveMap`（双 `surfaceTag`：`1280×480` + `1120×642`）+ `drawHUDEnlarge` 路口放大图**（可选对比 `drawHUDMap`）。
+- **M2**：开发 `lsposed-module/` 薄胶水层与“高德/百度”切换开关 UI；上车打通语音助手、默认地图与状态机接管、仪表盘与桌面卡片 TBT 诱导信息（箭头/路名/距离/ETA）及 12 声道验证。
+- **M3**：接通桌面卡片实时底图（Hook `MapSurfaceManager` 放行 `mapVendor=1` + 触发事件 `3105`）与仪表盘全屏地图飞屏（桥接侧自建 `1280×480` `Presentation`：底层 `drawCoDriveMap` + 侧边 `drawHUDEnlarge` 路口图 + 自绘自由宽度车道线，`f4362a` 指向承载 `Presentation` 的包名）。

@@ -19,11 +19,13 @@
 ### `mock-host/` 联调面板设计
 - **指令区**：模拟“导航到 XX”（`route_plan`）、“搜索加油站”（`request_keyword_search`，验证同步 `taskId` + 异步 `onEvent`）、“取消导航”、“静音/取消静音”（`set_ttsopen` 纯字符串 `"true"`/`"false"`）、“回后台”。
 - **状态/日志区**：实时打印 `LBSApiService` 连接状态、AES-GCM 握手结果、`cookie == pid` 匹配验证、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、`SpeedLimit`、`CameraInfo` 原始 JSON 与转换后的 E02 目标模型。
-- **双 `SurfaceView` 预览区**（按 E02 真机分辨率等比缩放）：
-  - **仪表盘预览（`1280 × 480`）**：使用 **`drawHUDMap`**（`HudMapConfig`，验证 `offsetY`/`offsetX`/`mapLevel` 与元素显隐）；
-  - **桌面卡片预览（`1120 × 642`）**：使用 **`drawCoDriveMap`**（`CoDriveMapConfig`，验证 `customDpi`、`dayNightMode`、帧率控制与销毁/重建生命周期）。
+- **双 `SurfaceView` + 路口放大图预览区**（按 E02 真机分辨率等比缩放）：
+  - **仪表盘预览（`1280 × 480`）**：主力使用 **`drawCoDriveMap`**（`surfaceTag = "cluster"`，`CoDriveMapConfig`，与百度主屏完整矢量地图一致，可调 `fpsHome`/`fpsNavi` 与 `customDpi`；另可切换对比固定深色风格的 `drawHUDMap`）；
+  - **路口放大图预览（叠加在仪表一侧）**：使用 **`drawHUDEnlarge`**（验证百度官方 `JunctionImageData` 自动渲染）；
+  - **自绘车道线预览**：将 `LaneInfoParam` 解析为普通 Android 控件叠加显示，验证 7+ 车道不截断；
+  - **桌面卡片预览（`1120 × 642`）**：使用 **`drawCoDriveMap`**（`surfaceTag = "widget"`，验证双 `surfaceTag` 并发与销毁/重建生命周期）。
   - > **注意：不要使用 `drawMutiScreenMap`**，该接口在百度 `22.2.1` 中是无渲染器空壳（必黑屏）。
-- **并发压测**：验证 `drawHUDMap` 与 `drawCoDriveMap` 能否同时流畅输出两个独立 `Surface`。
+- **并发压测**：验证双 `surfaceTag` 的 `drawCoDriveMap` + `drawHUDEnlarge` 同时持有独立 `Surface` 时的流畅度与显存占用。
 - **模拟定位**：使用模拟器内置 GPS 路由回放，或 `adb geo fix` 推送坐标驱动真实 TBT 与车道线变化。
 
 ---

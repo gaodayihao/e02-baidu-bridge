@@ -214,7 +214,15 @@ Descriptor: `com.baidu.naviauto.imaplbs.IMapAidlService`
 > [!WARNING]
 > **`drawMutiScreenMap` / `drawMutiScreenMapOnEnter` 在 22.2.1 (`x320001`) 中是无渲染器的空壳，调用后只会黑屏！**
 > `LBSApiController.drawMutiScreenMap(...)`（L5006–L5041）忽略了第 5 参数 `int i10`，仅创建空 `VirtualDisplay`，全包 5 个 DEX 中没有任何代码往 `multiScreenMapView` 挂载地图视图。
-> **双屏离屏渲染必须使用真正实现的两个通道：`drawHUDMap`（tx=5）与 `drawCoDriveMap`（tx=10）！**
+> **双屏离屏渲染应使用真正实现的离屏通道：首选 `drawCoDriveMap`（tx=10），可选 `drawHUDMap`（tx=5），路口放大图可用 `drawHUDEnlarge`（tx=8）！**
+
+### 4.0 三大可用离屏渲染通道底层实测对比（核验自 `classes4.dex`）
+
+| 接口 | 底层实现类 | 绘制内容 | 分辨率 / 帧率 / 上下文 | 推荐用途 |
+| --- | --- | --- | --- | --- |
+| **`drawCoDriveMap`（tx=10）★ 主力首选** | `yx/c.java`（`BMAOffscreenMapView`） | **与百度主地图完全一致的完整矢量地图**！初始化时 `setMapViewSyncStatus(63)` 全量同步主屏状态（道路/路线/车标/拥堵/3D 建筑/红绿灯/气泡/POI），并开放 `CoDriveMapDef.Element` 40+ 图层独立开关 | 无硬限制，透传任意 `width × height` + `customDpi`；按场景可配帧率（`fpsHome=10`、`fpsNavi=20` 等）；启用 `setUseSharedEGLContext(true)` 共享 EGL 上下文；支持 `ConcurrentHashMap<surfaceTag, ...>` 多实例并发 | **仪表盘 `1280×480` 与桌面卡片 `1120×642` 双屏主力**（使用两个不同 `surfaceTag`） |
+| **`drawHUDMap`（tx=5）** | `jy/d.java`（`BMAOffscreenMapView`） | 同样是完整矢量地图，但内部强制 `setCustomSkinName("HUD")` + `setMapNight(true)`（固定深色极简风格），并支持通过 `enlargeDrawRect` 叠加路口图 | 无硬限制，透传 `width × height`；引擎默认帧率；按 `surfaceTag` 多实例管理 | 仪表盘夜间/极简深色风格备选 |
+| **`drawHUDEnlarge`（tx=8）** | `hy/b.java` | **独立路口放大图离屏渲染器**：收到导航 `JunctionImageData` 后直接绘制百度官方路口放大图 | 透传 `width × height` + `backgroundColorInt`（`int`） | 仪表 `Presentation` 叠加层独立小 `SurfaceView` |
 
 ```aidl
 interface IMapAidlService {
@@ -222,12 +230,12 @@ interface IMapAidlService {
     void destroyMutiScreenMap(String surfaceTag);                                                                             // tx = 2  [空壳勿用]
     void dispatchTouchEvent(String surfaceTag, in MotionEvent event);                                                         // tx = 3
     void drawMutiScreenMapOnEnter(String surfaceTag, in Surface surface, int width, int height, int unused, in MutiOtherParam param); // tx = 4 [空壳勿用]
-    void drawHUDMap(String surfaceTag, in Surface surface, in HudMapConfig config);                                           // tx = 5  [★ 可用]
+    void drawHUDMap(String surfaceTag, in Surface surface, in HudMapConfig config);                                           // tx = 5  [可选: 固定深色 HUD]
     void notifyHUDMapSurfaceChange(String surfaceTag, int width, int height);                                                 // tx = 6
     void destroyHUDMap(String surfaceTag);                                                                                    // tx = 7
-    void drawHUDEnlarge(String surfaceTag, in Surface surface, int w, int h, int mode);                                       // tx = 8
+    void drawHUDEnlarge(String surfaceTag, in Surface surface, int w, int h, int backgroundColorInt);                         // tx = 8  [★ 路口放大图]
     void destoryHUDEnlarge(String surfaceTag);                                                                                // tx = 9
-    void drawCoDriveMap(String surfaceTag, in Surface surface, in CoDriveMapConfig config);                                   // tx = 10 [★ 可用]
+    void drawCoDriveMap(String surfaceTag, in Surface surface, in CoDriveMapConfig config);                                   // tx = 10 [★ 双屏主力首选]
     void notifyCoDriveMapSurfaceChange(String surfaceTag, int width, int height);                                             // tx = 11
     void destroyCoDriveMap(String surfaceTag);                                                                                // tx = 12
     void dispatchCoDriveTouchEvent(String surfaceTag, in MotionEvent event);                                                  // tx = 13
