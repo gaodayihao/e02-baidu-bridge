@@ -169,6 +169,21 @@ class BaiduLbsClient(
         codec.buildRequest(BaiduFunctions.BACK_TO_BACKGROUND, clientPid),
     )
 
+    fun openMap(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.OPEN_MAP, clientPid),
+    )
+
+    /**
+     * Start navigation to home (type=0) or company (type=1).
+     */
+    fun startNaviToHomeOrCompany(isCompany: Boolean): ApiResponse = sendRaw(
+        codec.buildRequest(
+            BaiduFunctions.START_NAVI_TO_HOMEORCOMPANY,
+            clientPid,
+            data = if (isCompany) "1" else "0",
+        ),
+    )
+
     companion object {
         private const val TAG = "BaiduLbsClient"
         const val BAIDU_PACKAGE = "com.baidu.naviauto"

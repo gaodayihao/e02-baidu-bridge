@@ -30,6 +30,8 @@ object BaiduFunctions {
     const val START_NAVI = "start_navi"
     const val STOP_NAVI = "stop_navi"
     const val STOP_NAVI_WITHOUT_OPEN_MAP = "stop_navi_without_open_map"
+    const val START_NAVI_TO_HOMEORCOMPANY = "start_navi_to_homeorcompany"
+    const val GET_HCINFO = "get_hcinfo"
 
     // Search
     const val REQUEST_KEYWORD_SEARCH = "request_keyword_search"
@@ -195,4 +197,10 @@ data class LaneInfo(
 data class LaneInfoParam(
     val status: Int = 0,
     val laneInfo: LaneInfo? = null,
+)
+
+data class SpeedLimitInfo(
+    val currentSpeed: Int = 0,
+    val limitSpeed: Int = 0,
+    val overSpeed: Boolean = false,
 )

@@ -119,6 +119,11 @@ class BaiduProtocolCodec(
         return gson.fromJson(resultJson, LaneInfoParam::class.java)
     }
 
+    fun parseSpeedLimitInfo(resultJson: String?): SpeedLimitInfo? {
+        if (resultJson.isNullOrBlank()) return null
+        return gson.fromJson(resultJson, SpeedLimitInfo::class.java)
+    }
+
     fun parseSearchResult(resultJson: String?): SearchResult? {
         if (resultJson.isNullOrBlank()) return null
         return gson.fromJson(resultJson, SearchResult::class.java)

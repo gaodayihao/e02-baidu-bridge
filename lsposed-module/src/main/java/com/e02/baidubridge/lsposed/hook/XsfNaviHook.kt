@@ -1,0 +1,264 @@
+package com.e02.baidubridge.lsposed.hook
+
+import android.content.Context
+import com.e02.baidubridge.lsposed.config.BridgeConfig
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XC_LoadPackage
+
+/**
+ * Hooks installed inside ecarx.naviservice (XSFNaviService).
+ * All overrides check BridgeConfig.isBaiduModeInHook() so switching back to AMap restores
+ * 100% original factory behavior cleanly.
+ */
+object XsfNaviHook {
+
+    @Volatile
+    private var controller: BaiduBridgeController? = null
+
+    fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
+        XposedBridge.log("${XposedEntry.TAG}: installing XsfNaviHook (baiduMode=${BridgeConfig.isBaiduModeInHook()})")
+        val cl = lpparam.classLoader
+        hookDefaultMapMonitors(cl)
+        hookMapManager(cl)
+        hookBaiduMapProxy(cl)
+    }
+
+    private fun hookDefaultMapMonitors(cl: ClassLoader) {
+        runCatching {
+            val kClass = XposedHelpers.findClass("ecarx.naviservice.sysevt.monitors.k", cl)
+            XposedHelpers.findAndHookMethod(
+                kClass,
+                "a",
+                Boolean::class.javaPrimitiveType,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ready = param.args[0] as? Boolean ?: return
+                        if (ready) {
+                            postDefaultMapEvent(cl, 1)
+                        }
+                    }
+                },
+            )
+            val jClass = XposedHelpers.findClass("ecarx.naviservice.sysevt.monitors.j", cl)
+            XposedHelpers.findAndHookMethod(
+                jClass,
+                "onDefaultAppSettingChanged",
+                String::class.java,
+                String::class.java,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val category = param.args[0] as? String
+                        if (category == "map") {
+                            postDefaultMapEvent(cl, 1)
+                            param.result = null
+                        }
+                    }
+                },
+            )
+            XposedBridge.log("${XposedEntry.TAG}: hooked DefaultMapMonitor (j/k)")
+        }.onFailure {
+            XposedBridge.log("${XposedEntry.TAG}: hookDefaultMapMonitors failed: ${it.message}")
+        }
+    }
+
+    private fun hookMapManager(cl: ClassLoader) {
+        runCatching {
+            val cfClass = XposedHelpers.findClass("ecarx.naviservice.map.cf", cl)
+            XposedHelpers.findAndHookConstructor(
+                cfClass,
+                Context::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        XposedHelpers.setIntField(param.thisObject, "g", 1)
+                    }
+                },
+            )
+            XposedHelpers.findAndHookMethod(
+                cfClass,
+                "c",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (BridgeConfig.isBaiduModeInHook()) {
+                            param.result = 1
+                        }
+                    }
+                },
+            )
+            XposedHelpers.findAndHookMethod(
+                cfClass,
+                "c",
+                Int::class.javaPrimitiveType,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ce = XposedHelpers.callMethod(param.thisObject, "a", 1)
+                        if (ce != null) param.result = ce
+                    }
+                },
+            )
+            XposedHelpers.findAndHookMethod(
+                cfClass,
+                "f",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ce = XposedHelpers.callMethod(param.thisObject, "a", 1)
+                        if (ce != null) param.result = ce
+                    }
+                },
+            )
+            XposedBridge.log("${XposedEntry.TAG}: hooked MapManager (cf)")
+        }.onFailure {
+            XposedBridge.log("${XposedEntry.TAG}: hookMapManager failed: ${it.message}")
+        }
+    }
+
+    private fun hookBaiduMapProxy(cl: ClassLoader) {
+        runCatching {
+            val gClass = XposedHelpers.findClass("ecarx.naviservice.map.baidu.g", cl)
+            val naviBaseModelClass = XposedHelpers.findClass("com.ecarx.sdk.navi.model.base.NaviBaseModel", cl)
+            val observerClass = XposedHelpers.findClass("io.reactivex.d", cl)
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "s",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctx = runCatching {
+                            XposedHelpers.getObjectField(param.thisObject, "f") as? Context
+                        }.getOrNull() ?: return
+                        controller?.destroy()
+                        controller = BaiduBridgeController(ctx.applicationContext, cl).also { it.start() }
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "f",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.destroy()
+                        controller = null
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "k",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.stopNavi()
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "i",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.goHome()
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "j",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.goCompany()
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "l",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.openMap()
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "f",
+                naviBaseModelClass,
+                observerClass,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctrl = controller ?: return
+                        ctrl.handleKeywordSearch(param.thisObject, param.args[0], param.args[1])
+                        param.result = null
+                    }
+                },
+            )
+
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "e",
+                naviBaseModelClass,
+                observerClass,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctrl = controller ?: return
+                        ctrl.handleRoutePlan(param.thisObject, param.args[0], param.args[1])
+                        param.result = null
+                    }
+                },
+            )
+
+            // bh.y() is final, so hook on bh and filter instance type == BaiduMapProxy (g)
+            val bhClass = XposedHelpers.findClass("ecarx.naviservice.map.bh", cl)
+            XposedHelpers.findAndHookMethod(
+                bhClass,
+                "y",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        if (gClass.isInstance(param.thisObject)) {
+                            param.result = controller?.isConnected == true
+                        }
+                    }
+                },
+            )
+
+            XposedBridge.log("${XposedEntry.TAG}: hooked BaiduMapProxy (g) & bh.y()")
+        }.onFailure {
+            XposedBridge.log("${XposedEntry.TAG}: hookBaiduMapProxy failed: ${it.message}")
+        }
+    }
+
+    private fun postDefaultMapEvent(cl: ClassLoader, vendor: Int) {
+        runCatching {
+            val busClass = XposedHelpers.findClass("ecarx.naviservice.d.e", cl)
+            val bzClass = XposedHelpers.findClass("ecarx.naviservice.map.bz", cl)
+            val bus = XposedHelpers.callStaticMethod(busClass, "a")
+            val event = XposedHelpers.newInstance(bzClass, 2104, Integer.valueOf(vendor))
+            XposedHelpers.callMethod(bus, "a", event)
+        }
+    }
+}
