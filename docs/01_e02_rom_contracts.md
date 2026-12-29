@@ -128,9 +128,17 @@
     - 连续打开百度 3 次后（ICON 桌面下未见弹窗，但路由已切为 `MapVendor = 1`），喊 **“回家”** 回复“没有设置家的地点”（而非高德已设的家），证实默认地图路由生效；
     - 喊 **“百度地图导航到 xxx”** 播报“……SDK 错误”，证实 **小咖语音云端 NLU 未拦截“百度地图”指令**，请求已穿透到 `XSFNaviService` 的 `BaiduMapProxy`（仅因 `20.1.7` 也已移除老版 `NaviautoAPIService`，在第一步 `searchByKeyword` 报错）。
   - 直接喊 **“导航到 XX”**（不指定地图名）时，由 `XSFNaviService` 的默认地图路由。
+  - **导航中语音「添加途经点 / 更换目的地」机制**：
+    - 小咖语音依据系统导航状态（`bz(2002, 16)`）自行在语音助手界面询问用户是“添加途经点”还是“更换目的地”（无需地图弹窗）。
+    - 选 **“更换目的地”**：走 `routePlanOrNavi` → 百度 `route_plan`。
+    - 选 **“添加途经点”**：走 `naviViaEdit`（`NAVI_OP_VIA_MODIFY = 3405` → `ecarx.naviservice.map.baidu.ai.run()`）→ M2 Hook 转发至百度 `22.2.1` 原生 `add_via_point`（传入 `BaseSearchPoi`），仅支持 `action == 0`（添加），非 `0` 返回原厂一致错误码 `10028`；成功后同步通知 `ecarx.naviservice.widget.g`。
+  - **语音与桌面卡片「回家 / 去公司」双通路**：
+    - **小咖语音（`XkNaviLogic` 两步校验）**：先调 `getFavoritePois(UserGetFavoritePois)`（`1`=家 / `2`=公司）→ `BaiduMapProxy.i(NaviBaseModel, io.reactivex.d)` → 百度 `get_hcinfo`（`"0"`=家 / `"1"`=公司）返回 `RspFavoritePois`（无设置则返回 `10023`）；校验通过后再调 `specialPoiNavi(NaviSpecialPoi)`（`ecarx.naviservice.map.baidu.u.run()`）→ 百度 `start_navi_to_homeorcompany`。
+    - **桌面卡片点击（未导航态）**：同时覆盖无参版 `BaiduMapProxy.i()` / `j()` 与 `NaviSpecialPoi`（`u.run()`）两条路径，均已接入 M2。
 - **桌面卡片（`NaviServiceUi`）**：
   - `com.ecarx.naviwidget.a.ao` 与 `XCLauncher3` 均识别 `com.baidu.naviauto`（`MapVendor=1`）。
   - TBT 信息走统一内部事件总线 `5001~5010`，无需修改 `NaviServiceUi` 即可显示百度诱导文字/箭头；但实时底图必须等 `XSFNaviService` 发出事件 **`3105`**（`showSurfaceView = true`）才会显示。
+  - **无卡片底图阶段（M2）的安全兜底表现**：M3 放行 `MapSurfaceManager` 前，原厂 `MapSurfaceManager.e()` 对 `mapVendor == 1` 走 `default` 分支并主动发送 `3105 (showSurfaceView = false)` 隐藏底图 `SurfaceView`，**不会崩溃或黑屏**；卡片底层显示 `NaviServiceUi` 静态默认占位底图，导航中左上黑框 TBT 信息与右上角车道线仍正常浮显。
   - **分辨率备注**：`1120 × 642` 已由用户确认对应当前 ICON 桌面**小卡片**分辨率；M3 实现时仍应动态读取 `WidgetSurfaceModel` 传入的实际宽高以兼容不同桌面卡片布局。
 
 ### 5.1 桌面卡片实拍参考与五层分工（`1120 × 642`）

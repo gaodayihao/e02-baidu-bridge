@@ -14,6 +14,7 @@ import com.e02.baidubridge.core.protocol.ApiRequest
 import com.e02.baidubridge.core.protocol.ApiResponse
 import com.e02.baidubridge.core.protocol.BaiduFunctions
 import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
+import com.e02.baidubridge.core.protocol.BaseSearchPoi
 import com.e02.baidubridge.core.protocol.RoutePlanParams
 import com.e02.baidubridge.core.protocol.SearchParams
 
@@ -153,6 +154,10 @@ class BaiduLbsClient(
         codec.buildRoutePlanRequest(params, clientPid),
     )
 
+    fun addViaPoint(poi: BaseSearchPoi): ApiResponse = sendRaw(
+        codec.buildAddViaPointRequest(poi, clientPid),
+    )
+
     fun keywordSearch(params: SearchParams): ApiResponse = sendRaw(
         codec.buildKeywordSearchRequest(params, clientPid),
     )
@@ -182,6 +187,13 @@ class BaiduLbsClient(
             clientPid,
             data = if (isCompany) "1" else "0",
         ),
+    )
+
+    /**
+     * Query saved home (type=0) or company (type=1) POI via get_hcinfo.
+     */
+    fun getHomeOrCompanyInfo(isCompany: Boolean): ApiResponse = sendRaw(
+        codec.buildGetHCInfoRequest(isCompany, clientPid),
     )
 
     companion object {

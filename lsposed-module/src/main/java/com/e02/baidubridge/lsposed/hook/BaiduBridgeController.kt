@@ -158,6 +158,132 @@ class BaiduBridgeController(
         }
     }
 
+    fun handleViaModify(proxy: Any, requestModel: Any, observer: Any) {
+        ipcExecutor.execute {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@execute
+            }
+            runCatching {
+                val action = XposedHelpers.callMethod(requestModel, "getAction") as? Int ?: 0
+                if (action != 0) {
+                    invokeFail(
+                        proxy,
+                        requestModel,
+                        ERR_UNSUPPORTED_VIA_ACTION,
+                        "Only add via point is supported",
+                        observer,
+                    )
+                    return@execute
+                }
+                val viaPoi = XposedHelpers.callMethod(requestModel, "getViaPoi")
+                    ?: throw IllegalArgumentException("viaPoi is null")
+                val resp = lbsClient.addViaPoint(convertE02PoiToBaidu(viaPoi))
+                if (resp.errorCode == 0) {
+                    invokeSuccess(proxy, requestModel, observer)
+                    runCatching {
+                        val widgetHelperClass = XposedHelpers.findClass("ecarx.naviservice.widget.g", classLoader)
+                        val widgetHelper = XposedHelpers.callStaticMethod(widgetHelperClass, "a", context)
+                        XposedHelpers.callMethod(widgetHelper, "a", arrayListOf(viaPoi), VENDOR_BAIDU)
+                    }.onFailure {
+                        XposedBridge.log("${XposedEntry.TAG}: widget via sync failed: ${it.message}")
+                    }
+                } else {
+                    invokeFail(
+                        proxy,
+                        requestModel,
+                        resp.errorCode,
+                        resp.errorMessage ?: "AddViaPoint failed",
+                        observer,
+                    )
+                }
+            }.onFailure {
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "AddViaPoint exception", observer)
+            }
+        }
+    }
+
+    fun handleGetFavoritePois(proxy: Any, requestModel: Any, observer: Any) {
+        ipcExecutor.execute {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@execute
+            }
+            runCatching {
+                val favType = XposedHelpers.callMethod(requestModel, "getFavoriteType") as? Int ?: 0
+                val targets = when (favType) {
+                    1 -> listOf(false to 1)
+                    2 -> listOf(true to 2)
+                    else -> listOf(false to 1, true to 2)
+                }
+
+                val poiClass = XposedHelpers.findClass("com.ecarx.sdk.navi.model.base.PoiInfo", classLoader)
+                val latLngClass = XposedHelpers.findClass("com.ecarx.sdk.navi.model.base.LatLng", classLoader)
+                val favInfoClass = XposedHelpers.findClass("com.ecarx.sdk.navi.model.service.FavoritePoiInfo", classLoader)
+                val rspClass = XposedHelpers.findClass("com.ecarx.sdk.navi.model.service.RspFavoritePois", classLoader)
+
+                val resultList = ArrayList<Any>()
+                for ((isCompany, e02Type) in targets) {
+                    val resp = lbsClient.getHomeOrCompanyInfo(isCompany)
+                    if (resp.errorCode != 0) continue
+                    val poi = runCatching { codec.parseBaseSearchPoi(resp.result) }.getOrNull() ?: continue
+                    val loc = poi.location
+                    val hasValidCoords = loc != null && (loc.lat != 0.0 || loc.lng != 0.0)
+                    if (poi.name.isBlank() && !hasValidCoords) continue
+
+                    val poiInfo = XposedHelpers.newInstance(poiClass)
+                    XposedHelpers.callMethod(poiInfo, "setUid", poi.uid)
+                    XposedHelpers.callMethod(poiInfo, "setName", poi.name)
+                    XposedHelpers.callMethod(poiInfo, "setAddress", poi.address)
+                    if (loc != null) {
+                        val latLng = XposedHelpers.newInstance(latLngClass, loc.lat, loc.lng)
+                        XposedHelpers.callMethod(poiInfo, "setLatLng", latLng)
+                    }
+                    val favInfo = XposedHelpers.newInstance(favInfoClass)
+                    XposedHelpers.callMethod(favInfo, "setPoiInfo", poiInfo)
+                    XposedHelpers.callMethod(favInfo, "setFavoriteType", e02Type)
+                    resultList.add(favInfo)
+                }
+
+                if (resultList.isEmpty()) {
+                    invokeFail(proxy, requestModel, ERR_NO_RESULT, "No favorite POI found", observer)
+                } else {
+                    val rsp = XposedHelpers.newInstance(rspClass, requestModel)
+                    XposedHelpers.callMethod(rsp, "setFavoritePoiInfoList", resultList)
+                    invokeSuccess(proxy, rsp, observer)
+                }
+            }.onFailure {
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "GetFavoritePois exception", observer)
+            }
+        }
+    }
+
+    fun handleSpecialPoiNavi(proxy: Any, requestModel: Any, observer: Any) {
+        ipcExecutor.execute {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@execute
+            }
+            runCatching {
+                val poiType = XposedHelpers.callMethod(requestModel, "getPoiType") as? Int ?: 0
+                val resp = lbsClient.startNaviToHomeOrCompany(isCompany = poiType != 0)
+                if (resp.errorCode == 0) {
+                    invokeSuccess(proxy, requestModel, observer)
+                } else {
+                    invokeFail(
+                        proxy,
+                        requestModel,
+                        resp.errorCode,
+                        resp.errorMessage ?: "SpecialPoiNavi failed",
+                        observer,
+                    )
+                }
+            }.onFailure {
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "SpecialPoiNavi exception", observer)
+            }
+        }
+    }
+
     fun stopNavi() {
         ipcExecutor.execute {
             runCatching { lbsClient.stopNavi() }
@@ -346,11 +472,15 @@ class BaiduBridgeController(
 
     private fun convertE02PoiToBaidu(e02Poi: Any): BaseSearchPoi {
         val name = runCatching { XposedHelpers.callMethod(e02Poi, "getName") as? String }.getOrNull().orEmpty()
+        val address = runCatching { XposedHelpers.callMethod(e02Poi, "getAddress") as? String }.getOrNull().orEmpty()
+        val uid = runCatching { XposedHelpers.callMethod(e02Poi, "getUid") as? String }.getOrNull().orEmpty()
         val latLng = runCatching { XposedHelpers.callMethod(e02Poi, "getLatLng") }.getOrNull()
         val lat = latLng?.let { runCatching { XposedHelpers.callMethod(it, "getLatitude") as? Double }.getOrNull() } ?: 0.0
         val lng = latLng?.let { runCatching { XposedHelpers.callMethod(it, "getLongitude") as? Double }.getOrNull() } ?: 0.0
         return BaseSearchPoi(
+            uid = uid,
             name = name,
+            address = address,
             location = GeoPoint(lat = lat, lng = lng),
         )
     }
@@ -386,6 +516,7 @@ class BaiduBridgeController(
         private const val ERR_NOT_READY = 10020
         private const val ERR_TIMEOUT = 10022
         private const val ERR_NO_RESULT = 10023
+        private const val ERR_UNSUPPORTED_VIA_ACTION = 10028
         private const val SEARCH_TIMEOUT_MS = 10_000L
     }
 }

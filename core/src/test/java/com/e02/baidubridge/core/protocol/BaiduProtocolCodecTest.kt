@@ -149,4 +149,50 @@ class BaiduProtocolCodecTest {
         assertNotNull(decoded.requestMap)
         assertTrue(decoded.requestMap!!.containsKey("9613"))
     }
+
+    @Test
+    fun buildAddViaPointRequest_encodesBaseSearchPoi() {
+        val poi = BaseSearchPoi(
+            uid = "abc123",
+            name = "中石化加油站",
+            address = "文三路100号",
+            location = GeoPoint(lat = 30.28, lng = 120.13),
+        )
+        val req = codec.buildAddViaPointRequest(poi, pid = "5678")
+        assertEquals(BaiduFunctions.ADD_VIA_POINT, req.function)
+        assertEquals(ApiRequest.FLAG_TEMPORARY, req.flag)
+        assertEquals("5678", req.pid)
+        val data = req.data!!
+        assertTrue(data.contains("\"name\":\"中石化加油站\""))
+        assertTrue(data.contains("\"uid\":\"abc123\""))
+        assertTrue(data.contains("\"lat\":30.28"))
+        assertTrue(data.contains("\"lng\":120.13"))
+    }
+
+    @Test
+    fun getHCInfoRequestAndParseBaseSearchPoi() {
+        val homeReq = codec.buildGetHCInfoRequest(isCompany = false, pid = "100")
+        assertEquals(BaiduFunctions.GET_HCINFO, homeReq.function)
+        assertEquals("0", homeReq.data)
+        assertEquals("100", homeReq.pid)
+
+        val companyReq = codec.buildGetHCInfoRequest(isCompany = true, pid = "100")
+        assertEquals(BaiduFunctions.GET_HCINFO, companyReq.function)
+        assertEquals("1", companyReq.data)
+
+        val poi = codec.parseBaseSearchPoi(
+            """{"uid":"hc_uid","name":"我的家","address":"西湖大道1号","location":{"lat":30.25,"lng":120.16}}""",
+        )
+        assertNotNull(poi)
+        assertEquals("hc_uid", poi!!.uid)
+        assertEquals("我的家", poi.name)
+        assertEquals("西湖大道1号", poi.address)
+        assertNotNull(poi.location)
+        assertEquals(30.25, poi.location!!.lat, 0.0001)
+        assertEquals(120.16, poi.location!!.lng, 0.0001)
+
+        assertNull(codec.parseBaseSearchPoi(null))
+        assertNull(codec.parseBaseSearchPoi(""))
+        assertNull(codec.parseBaseSearchPoi("   "))
+    }
 }

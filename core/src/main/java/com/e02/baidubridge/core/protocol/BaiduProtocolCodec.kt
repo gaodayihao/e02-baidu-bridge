@@ -77,6 +77,14 @@ class BaiduProtocolCodec(
         )
     }
 
+    fun buildAddViaPointRequest(poi: BaseSearchPoi, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.ADD_VIA_POINT,
+            pid = pid,
+            data = gson.toJson(poi),
+        )
+    }
+
     fun buildKeywordSearchRequest(params: SearchParams, pid: String): ApiRequest {
         return buildRequest(
             function = BaiduFunctions.REQUEST_KEYWORD_SEARCH,
@@ -91,6 +99,14 @@ class BaiduProtocolCodec(
             function = function,
             pid = pid,
             data = value.toString(),
+        )
+    }
+
+    fun buildGetHCInfoRequest(isCompany: Boolean, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.GET_HCINFO,
+            pid = pid,
+            data = if (isCompany) "1" else "0",
         )
     }
 
@@ -127,6 +143,11 @@ class BaiduProtocolCodec(
     fun parseSearchResult(resultJson: String?): SearchResult? {
         if (resultJson.isNullOrBlank()) return null
         return gson.fromJson(resultJson, SearchResult::class.java)
+    }
+
+    fun parseBaseSearchPoi(resultJson: String?): BaseSearchPoi? {
+        if (resultJson.isNullOrBlank()) return null
+        return gson.fromJson(resultJson, BaseSearchPoi::class.java)
     }
 
     fun parseTaskId(resultJson: String?): Int? {

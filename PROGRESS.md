@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | **M0：逆向调研与协议定稿** | **已完成** | 完成 E02 原厂 ROM 与百度 `22.2.1` 协议分析，**完成零信任敌对审核并修正全部 P0/P1 盲区** |
 | **M1：桌面 Mock 与百度 Core** | **已完成** | PC Android 9 模拟器跑通 `LBSApiService`、冷启动后台搜索与出图、TBT/ETA/车道线/限速及 **双 `drawCoDriveMap`（3D 车头朝上 + 精确偏移）** |
-| **M2：E02 语音 + 切换 + TBT** | **待开始（下一步）** | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音、TBT 诱导与 12 声道 |
+| **M2：E02 语音 + 切换 + TBT** | **代码已打包（待实车验证）** | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音（含途经点/回家去公司）、TBT 诱导与 12 声道 |
 | **M3：动态底图卡片 + 仪表飞屏** | 待开始 | `MapSurfaceManager` + 事件 `3105` 接通卡片底图；桥接侧自建 `Presentation` 实现仪表全屏投屏 |
 
 ---
@@ -49,14 +49,17 @@
 
 ## M2 任务清单
 
-- [ ] 实车安装 Magisk Zygisk + LSPosed（API 28 兼容版）
-- [ ] 验证调用权限策略（见下方待验证项 #1）
-- [ ] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换时同步设置系统默认地图（`DefaultSettingAPI.setDefaultApp("map", "baidumap" / "amap")` + 同步 `naviservice_defaultmap_key`）并写入模块状态；切到百度时经 `su` 执行 `pm disable-user --user 0 com.autonavi.amapauto` + `am force-stop com.autonavi.amapauto` → `pm enable com.baidu.naviauto` + 拉起 `ForeGroundBroadcastExposeService` → `am force-stop ecarx.naviservice` 自动触发 `NaviServiceUi` 刷新卡片（切回高德完全对称逆向执行）
-- [ ] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `cf.j(int)` / `k.java` / `j.java` 事件 `2104` / `bh.a` / `bh.b`）
-- [ ] 基于百度 `22.2.1` 枚举重新编写 `turnKind (int) -> E02 TurnId` 和 `LaneItem -> E02 LaneId` 映射器 + JVM 单元测试（参照原厂 `b.java` 目标值表）
-- [ ] **接入 HEV 绿叶与限速必接的 4 项遥测信号**（保障 VCU 智能能耗管理与高德 7.5 等价生效）：`OnNaviStatusChangeListener` → `notifyTurnByTurnStarted/notifyNavigationStatus(1)/Stopped`、`RemainInfo.remainDistance` → `updateDistanceToDestination`、`RemainInfo.remainTime` → `updateETA`、`OnSpeedLimitChangeListener` → `setSpeedLimitingInfo`（附加高速出入口/服务区）
-- [ ] 实车验证：直接喊“导航到 XX”、取消导航、未开飞屏仪表与桌面卡片 TBT/限速 `60`、**HEV 导航绿色叶子**
-- [ ] 实车验证：百度 `22.2.1` 导航播报是否正常走车机 12 声道
+- [ ] 实车安装 Magisk Zygisk + LSPosed（API 28 兼容版：Magisk 25 内置 Zygisk + 官方 `LSPosed-v1.9.2-7024-zygisk-release.zip`）
+- [ ] 验证调用权限策略（见下方待验证项 #1；`BaiduHook` 已内置 `LbsPackageValidator` 放行与 `yx.c$d.onMapLoaded()` 动态缩放 `setMapAutoLevelStatus(true)`）
+- [x] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换状态写入与 `su` 互斥启停脚本（`pm disable-user --user 0` / `pm enable` / `ForeGroundBroadcastExposeService` 冷启动 / `am force-stop ecarx.naviservice`），已补齐 `ACCESS_SUPERUSER` 权限声明并在雷电模拟器预览 UI（待实车确认是否需额外显式写入 `DefaultSettingAPI` / `naviservice_defaultmap_key`）
+- [x] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `k.java` / `j.java` 事件 `2104` / `BaiduMapProxy` / `bh.y()`）
+- [x] 补齐语音与卡片全核心通路：`searchByKeyword`、`routePlanOrNavi`（透传 `uid`/`address`）、`stopNavi`/`openMap`、**导航中「添加途经点」**（`ai.run()` → `add_via_point`）、**「回家 / 去公司」双通路**（`g.i(NaviBaseModel, d)` → `get_hcinfo` 校验 + `u.run()` 拦截 `NaviSpecialPoi` 及 `g.i()`/`g.j()` → `start_navi_to_homeorcompany`）
+- [x] 基于百度 `22.2.1` 枚举编写 `E02NavMapper`（`turnKind (int) -> E02 TurnId` 和 `LaneItem -> E02 LaneId`）+ JVM 单元测试（`core` 单测全部通过，实车按日志微调冷门图标码）
+- [x] **接入 HEV 绿叶与限速必接的 4 项遥测信号**（`OnNaviStatusChangeListener`、`RemainInfo.remainDistance`、`RemainInfo.remainTime`、`OnSpeedLimitChangeListener`，并转发 `bz(2009)` 车道线至桌面卡片）
+- [ ] 实车验证：直接喊“导航到 XX”（含导航中选添加途经点/更换目的地）、“回家/去公司”、取消导航、卡片点击回家/去公司、未开飞屏仪表与桌面卡片 TBT/限速 `60`、**HEV 导航绿色叶子**
+- [ ] **补齐长尾语音与卡片控制指令**（M2 首批已接核心搜地址/算路/添加途经点/回家去公司/打开地图/取消导航，后续按需在 `XsfNaviHook` 补挂钩）：桌面卡片「静音 / 取消静音」按钮、语音「沿途搜 / 周边搜（如加油站）」、「切换路线 / 避开拥堵」、「放大 / 缩小地图」
+- [ ] **实车校正冷门转向箭头与车道线编码**：实车跑一圈对照 logcat，核对 `E02NavMapper` 中百度 `22.2.1` 个别复杂转向（如环岛、左右合流、调头）与车道组合的 `turnKind` / `LaneDirection` 映射
+- [ ] **实车验证导航 TTS 混音通道**：确认百度 `22.2.1` 播报是否自动走车机 12 声道（压低音乐音量混音而非抢占媒体焦点）
 
 ---
 

@@ -30,6 +30,7 @@ object BaiduFunctions {
     const val START_NAVI = "start_navi"
     const val STOP_NAVI = "stop_navi"
     const val STOP_NAVI_WITHOUT_OPEN_MAP = "stop_navi_without_open_map"
+    const val ADD_VIA_POINT = "add_via_point"
     const val START_NAVI_TO_HOMEORCOMPANY = "start_navi_to_homeorcompany"
     const val GET_HCINFO = "get_hcinfo"
 
