@@ -81,3 +81,30 @@ adb logcat -s E02BaiduBridge MapManager MapSurfaceManager DefaultMapMonitor Navi
 ### 应急回退
 - 在模块 UI 中关闭“百度模式”开关 → 重启 `ecarx.naviservice` 即可恢复原厂高德；
 - 或直接在 LSPosed 管理器中禁用模块 → 重启车机/服务即可完全无痕复原。
+
+---
+
+## Hook 静态审计：防 NPE 与防漏 Hook 清单（上车前必查）
+
+实车调试周期长，任何漏 Hook 或未防空的旧 SDK 调用都会演变为静默失败、`NullPointerException` 或重连风暴。每次新增/修改 `XsfNaviHook` 或 `BaiduHook` 后，上车前必须逐项核对以下 4 条准则：
+
+1. **按旧 SDK 句柄全包反查（防 NPE）**
+   - 只要 Hook 拦截了原厂初始化方法（如 `BaiduMapProxy.s()`），原厂旧 SDK 句柄（`this.f4651a`）就会一直保持 `null`。
+   - 对目标包（`ecarx/naviservice/map/baidu/*.java`）执行全文检索 `f4651a.`：
+     - 每一处调用点要么已**转发至新协议**（`BaiduLbsClient`），要么已**安全拦截置空**（如 `g.b/c/m/n/q/r()`）；
+     - 重点盯防系统切地图、重连、前后台切换时自动触发的生命周期方法，避免后台抛 NPE。
+
+2. **同步无参版 vs 异步 RxJava 版双入口核对（防漏 Hook）**
+   - `XSFNaviService` 对同一功能往往有两套入口：
+     - 桌面卡片 / 内部直接调用：走无参同步方法（如 `g.k()`、`g.l()`、`g.i()`、`g.j()`）；
+     - 小咖语音 / OpenAPI 调用：走 `bh.java` 的 `switch (protocolID)` 派发出的 `by` 内部类 `run()`（如 `m.run()` 取消导航、`k.run()` 回到地图、`u.run()` 回家/去公司、`ai.run()` 添加途经点）。
+   - 每接一个功能，必须从 `bh.java` 的 `switch (protocolID)` 一路追到实际落点方法与内部类 `run()`，**绝不能只 Hook 无参版**。
+
+3. **连接态与生命周期状态机闭环（防重连风暴与数据被吞）**
+   - 不能只 Hook 单一连接检查方法（如 `bh.y()`），必须排查 `MapManager` / 父类中**全部**状态查询（如 `cf.l()` 调 `bh.x()` 检查 `bh.g == 2`）。
+   - 握手成功后必须调用原厂连接回调（如 `proxy.t()`，断开调 `proxy.u()`），并且初始化 Hook（如 `g.s()`）必须做**幂等保护**（已连接或启动中直接 return），防止高频重调引发连接风暴。
+   - 推送业务遥测前需核对状态机前置条件（如 `co` 状态机必须先收到 `bz(2002) status=16` 才会把 TBT `bz(2000)` 和车道线 `bz(2009)` 透传至仪表盘与桌面卡片）。
+
+4. **全链路追踪日志 + 构建版本标识（防静默失败）**
+   - 所有 Hook 注册结果（`HOOK OK` / `HOOK FAIL`）、指令 `[E02->BAIDU]` / `[BAIDU->E02]` 入参与返回、节流遥测统一通过 `BridgeLogger` 同时输出到 `logcat (E02BaiduBridge)` 和 1MB 滚动文件 `/data/local/tmp/e02_baidu_bridge.log`（模块 UI 支持直接查看与导出到 `/sdcard/Download/`）。
+   - 构建时自动注入 Git 短 Hash + 编译时间（`BuildConfig.BUILD_GIT_HASH` / `BUILD_TIME`），同时展示在模块 UI 顶部标题栏与 Hook 启动首行日志中，避免多设备倒手传包时误装旧版。
