@@ -389,12 +389,120 @@ class BaiduBridgeController(
     }
 
     fun openMap() {
-        ipcExecutor.execute {
+        runIpcSafely("openMap") {
             runCatching {
                 val resp = lbsClient.openMap()
                 BridgeLogger.log("Bridge", "[E02->BAIDU] openMap err=${resp.errorCode}")
             }.onFailure {
                 BridgeLogger.log("Bridge", "openMap failed: ${it.message}")
+            }
+        }
+    }
+
+    fun handleCancelNavi(proxy: Any, requestModel: Any, observer: Any) {
+        runIpcSafely("handleCancelNavi") {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@runIpcSafely
+            }
+            runCatching {
+                val resp = lbsClient.stopNavi()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] voice cancelNavi err=${resp.errorCode} msg=${resp.errorMessage}")
+                if (resp.errorCode == 0) {
+                    markNavigating(false, "cancel_navi")
+                    invokeSuccess(proxy, requestModel, observer)
+                } else {
+                    invokeFail(proxy, requestModel, resp.errorCode, resp.errorMessage ?: "StopNavi failed", observer)
+                }
+            }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] cancelNavi exception: ${it.message}")
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "StopNavi exception", observer)
+            }
+        }
+    }
+
+    fun handleBackToMap(proxy: Any, requestModel: Any, observer: Any) {
+        runIpcSafely("handleBackToMap") {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@runIpcSafely
+            }
+            runCatching {
+                val resp = lbsClient.openMap()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] voice backToMap err=${resp.errorCode} msg=${resp.errorMessage}")
+                if (resp.errorCode == 0) {
+                    invokeSuccess(proxy, requestModel, observer)
+                } else {
+                    invokeFail(proxy, requestModel, resp.errorCode, resp.errorMessage ?: "OpenMap failed", observer)
+                }
+            }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] backToMap exception: ${it.message}")
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "OpenMap exception", observer)
+            }
+        }
+    }
+
+    fun handleSearchAround(proxy: Any, requestModel: Any, observer: Any) {
+        runIpcSafely("handleSearchAround") {
+            if (!lbsClient.isConnected) {
+                invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
+                return@runIpcSafely
+            }
+            runCatching {
+                val keyword = XposedHelpers.callMethod(requestModel, "getKeywords") as? String ?: ""
+                val extra = runCatching { XposedHelpers.callMethod(requestModel, "getExtraData") }.getOrNull()
+                val latLng = runCatching {
+                    extra?.let { XposedHelpers.callMethod(it, "getParcelable", "CENTER_LATLNG") }
+                }.getOrNull() ?: runCatching { XposedHelpers.callMethod(requestModel, "getCenterLatLng") }.getOrNull()
+                val centerPoint = latLng?.let {
+                    val lat = runCatching { XposedHelpers.callMethod(it, "getLatitude") as? Double }.getOrNull() ?: 0.0
+                    val lng = runCatching { XposedHelpers.callMethod(it, "getLongitude") as? Double }.getOrNull() ?: 0.0
+                    if (lat != 0.0 || lng != 0.0) GeoPoint(lat = lat, lng = lng) else null
+                }
+                BridgeLogger.log(
+                    "Bridge",
+                    "[E02->BAIDU] searchAround kw='$keyword' center=${centerPoint?.let { "${it.lat},${it.lng}" }}",
+                )
+                val resp = lbsClient.keywordSearch(
+                    SearchParams(keyword = keyword, pageCount = 10, centerPoint = centerPoint),
+                )
+                val taskId = codec.parseTaskId(resp.result)
+                BridgeLogger.log("Bridge", "[BAIDU->BRIDGE] searchAround err=${resp.errorCode} taskId=$taskId")
+                if (resp.errorCode == 0 && taskId != null) {
+                    val pending = PendingSearch(proxy, requestModel, observer)
+                    pendingSearches[taskId] = pending
+                    mainHandler.postDelayed({
+                        val stale = pendingSearches.remove(taskId)
+                        if (stale != null) {
+                            BridgeLogger.log("Bridge", "[BRIDGE->E02] searchAround timeout taskId=$taskId")
+                            invokeFail(stale.proxy, stale.requestModel, ERR_TIMEOUT, "Search timeout", stale.observer)
+                        }
+                    }, SEARCH_TIMEOUT_MS)
+                } else {
+                    invokeFail(proxy, requestModel, ERR_NO_RESULT, resp.errorMessage ?: "SearchAround error", observer)
+                }
+            }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] searchAround exception: ${it.message}")
+                invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "SearchAround exception", observer)
+            }
+        }
+    }
+
+    fun requestNaviState() {
+        runIpcSafely("requestNaviState") {
+            if (lbsClient.isConnected) {
+                syncInitialNaviStatus()
+            }
+        }
+    }
+
+    fun backToBackground() {
+        runIpcSafely("backToBackground") {
+            runCatching {
+                val resp = lbsClient.backToBackground()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] backToBackground err=${resp.errorCode}")
+            }.onFailure {
+                BridgeLogger.log("Bridge", "backToBackground failed: ${it.message}")
             }
         }
     }

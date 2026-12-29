@@ -293,6 +293,94 @@ object XsfNaviHook {
                 },
             )
 
+            // Voice cancelNavi: BaiduMapProxy.o(NaviBaseModel) -> m.run()
+            val mClass = XposedHelpers.findClass("ecarx.naviservice.map.baidu.m", cl)
+            XposedHelpers.findAndHookMethod(
+                mClass,
+                "run",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctrl = controller ?: return
+                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4663a") ?: return
+                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4664b") ?: return
+                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        ctrl.handleCancelNavi(proxy, requestModel, observer)
+                        param.result = null
+                    }
+                },
+            )
+
+            // Voice backToMap / openMap: BaiduMapProxy.t(NaviBaseModel) -> k.run()
+            val kRunClass = XposedHelpers.findClass("ecarx.naviservice.map.baidu.k", cl)
+            XposedHelpers.findAndHookMethod(
+                kRunClass,
+                "run",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctrl = controller ?: return
+                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4659a") ?: return
+                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4660b") ?: return
+                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        ctrl.handleBackToMap(proxy, requestModel, observer)
+                        param.result = null
+                    }
+                },
+            )
+
+            // Voice searchAround: BaiduMapProxy.g(NaviBaseModel, io.reactivex.d)
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "g",
+                naviBaseModelClass,
+                observerClass,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        val ctrl = controller ?: return
+                        ctrl.handleSearchAround(param.thisObject, param.args[0], param.args[1])
+                        param.result = null
+                    }
+                },
+            )
+
+            // Background lifecycle methods that touch legacy f4651a (null under Baidu 22.2.1 hook)
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "b",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.requestNaviState()
+                        param.result = null
+                    }
+                },
+            )
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "m",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.backToBackground()
+                        param.result = null
+                    }
+                },
+            )
+            for (noopMethod in listOf("c", "n", "q", "r")) {
+                XposedHelpers.findAndHookMethod(
+                    gClass,
+                    noopMethod,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (!BridgeConfig.isBaiduModeInHook()) return
+                            param.result = null
+                        }
+                    },
+                )
+            }
+
             // bh.x() & bh.y() are final, so hook on bh and filter instance type == BaiduMapProxy (g)
             val bhClass = XposedHelpers.findClass("ecarx.naviservice.map.bh", cl)
             XposedHelpers.findAndHookMethod(
@@ -320,7 +408,10 @@ object XsfNaviHook {
                 },
             )
 
-            BridgeLogger.log("XsfHook", "HOOK OK: BaiduMapProxy (g.s/f/k/i/j/l/f(m,d)/e(m,d)/i(m,d)), ai.run(), u.run(), bh.x() & bh.y()")
+            BridgeLogger.log(
+                "XsfHook",
+                "HOOK OK: BaiduMapProxy (g.s/f/k/i/j/l/b/m/c/n/q/r, f/e/g/i(m,d)), ai/u/m/k.run(), bh.x() & bh.y()",
+            )
         }.onFailure {
             BridgeLogger.log("XsfHook", "HOOK FAIL: BaiduMapProxy: ${it.message}")
         }

@@ -54,11 +54,11 @@
 - [x] 修复首测两处阻塞并补齐构建标识：`bh.x()` + `proxy.t()` + `g.s()` 幂等修复重连风暴；`is_in_navi` + TBT/ETA 自动补发 `bz(2002) status=16`；主界面与日志注入 Git 短 Hash + 编译时间（`v0.2.0 (221570f · 12-29 20:19)`，待次日实车复测）
 - [x] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换状态写入与 `su` 互斥启停脚本（`pm disable-user --user 0` / `pm enable` / `ForeGroundBroadcastExposeService` 冷启动 / `am force-stop ecarx.naviservice`），已补齐 `ACCESS_SUPERUSER` 权限声明并在雷电模拟器预览 UI（待实车确认是否需额外显式写入 `DefaultSettingAPI` / `naviservice_defaultmap_key`）
 - [x] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `k.java` / `j.java` 事件 `2104` / `BaiduMapProxy` / `bh.y()`）
-- [x] 补齐语音与卡片全核心通路：`searchByKeyword`、`routePlanOrNavi`（透传 `uid`/`address`）、`stopNavi`/`openMap`、**导航中「添加途经点」**（`ai.run()` → `add_via_point`）、**「回家 / 去公司」双通路**（`g.i(NaviBaseModel, d)` → `get_hcinfo` 校验 + `u.run()` 拦截 `NaviSpecialPoi` 及 `g.i()`/`g.j()` → `start_navi_to_homeorcompany`）
+- [x] 补齐语音与卡片全核心通路：`searchByKeyword`、`routePlanOrNavi`（透传 `uid`/`address`）、`stopNavi`/`openMap`、**语音取消导航 `m.run()`**、**语音回到地图 `k.run()`**、**周边搜 `g.g(m,d)`**、**导航中「添加途经点」**（`ai.run()` → `add_via_point`）、**「回家 / 去公司」双通路**（`g.i(NaviBaseModel, d)` → `get_hcinfo` 校验 + `u.run()` 拦截 `NaviSpecialPoi` 及 `g.i()`/`g.j()` → `start_navi_to_homeorcompany`）、**后台防 NPE 生命周期方法**（`g.b/c/m/n/q/r`）
 - [x] 基于百度 `22.2.1` 枚举编写 `E02NavMapper`（`turnKind (int) -> E02 TurnId` 和 `LaneItem -> E02 LaneId`）+ JVM 单元测试（`core` 单测全部通过，实车按日志微调冷门图标码）
 - [x] **接入 HEV 绿叶与限速必接的 4 项遥测信号**（`OnNaviStatusChangeListener`、`RemainInfo.remainDistance`、`RemainInfo.remainTime`、`OnSpeedLimitChangeListener`，并转发 `bz(2009)` 车道线至桌面卡片）
 - [ ] 实车验证：直接喊“导航到 XX”（含导航中选添加途经点/更换目的地）、“回家/去公司”、取消导航、卡片点击回家/去公司、未开飞屏仪表与桌面卡片 TBT/限速 `60`、**HEV 导航绿色叶子**
-- [ ] **补齐长尾语音与卡片控制指令**（M2 首批已接核心搜地址/算路/添加途经点/回家去公司/打开地图/取消导航，后续按需在 `XsfNaviHook` 补挂钩）：桌面卡片「静音 / 取消静音」按钮、语音「沿途搜 / 周边搜（如加油站）」、「切换路线 / 避开拥堵」、「放大 / 缩小地图」
+- [ ] **补齐长尾语音与卡片控制指令**（M2 已接核心搜地址/周边搜/算路/添加途经点/回家去公司/打开地图/取消导航，后续按需在 `XsfNaviHook` 补挂钩）：桌面卡片「静音 / 取消静音」按钮、语音「沿途搜」、「切换路线 / 避开拥堵」、「放大 / 缩小地图」
 - [ ] **实车校正冷门转向箭头与车道线编码**：实车跑一圈对照 logcat，核对 `E02NavMapper` 中百度 `22.2.1` 个别复杂转向（如环岛、左右合流、调头）与车道组合的 `turnKind` / `LaneDirection` 映射
 - [ ] **实车验证导航 TTS 混音通道**：确认百度 `22.2.1` 播报是否自动走车机 12 声道（压低音乐音量混音而非抢占媒体焦点）
 
