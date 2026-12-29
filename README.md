@@ -58,7 +58,7 @@ flowchart TB
 
 ---
 
-## 规划中的工程模块（后续 M1 开始创建）
+## 工程结构
 
 ```text
 E:\learn\e02-baidu-bridge\
@@ -67,17 +67,43 @@ E:\learn\e02-baidu-bridge\
 ├── docs/
 │   ├── 01_e02_rom_contracts.md   # E02 原厂接口、Hook 点、Presentation 与卡片机制
 │   ├── 02_baidu_22_protocol.md   # 百度 22.2.1 AIDL、AES-GCM、JSON Schema 与离屏渲染协议
-│   └── 03_dev_test_workflow.md   # Android 9 模拟器 / 小米平板 8 / 实车快测流程
-├── core/                         # (M1) 纯百度 22.2.1 客户端与协议转换 + JVM 单元测试
-├── mock-host/                    # (M1) 桌面/平板测试宿主 (1280×480 + 1120×642 双 SurfaceView)
-└── lsposed-module/               # (M2/M3) E02 LSPosed 薄胶水模块 + 默认地图切换开关 UI
+│   ├── 03_dev_test_workflow.md   # Android 9 模拟器 / 小米平板 8 / 实车快测流程
+│   └── assets/                   # 实车仪表 / 卡片参考图
+├── core/                         # 纯百度 22.2.1 客户端与协议层（含 JVM 单元测试）
+│   ├── aidl / bean               # IMapAutoAPIService、IEventListener、IMapAidlService、Parcelable
+│   ├── client                    # BaiduLbsClient、BaiduOffscreenMapClient
+│   ├── protocol                  # LbsAesCrypto、BaiduProtocolCodec、BaiduModels
+│   └── mapper                    # E02NavMapper（turnKind / LaneItem → E02 编码映射）
+├── mock-host/                    # 模拟器/桌面测试宿主（双 SurfaceView + 路口图、冷启动、TBT/ETA/车道线/限速及途经点/回家去公司测试面板）
+└── lsposed-module/               # E02 LSPosed 薄胶水模块（v0.2.0，内置构建 Git Hash 与时间戳）
+    ├── hook                      # XposedEntry、XsfNaviHook、BaiduHook、BaiduBridgeController
+    └── config                    # BridgeConfig、BridgeLogger、MapModeSwitcher（单地图互斥切换 UI）
 ```
+
+---
+
+## 构建与测试
+
+构建环境：Gradle `8.11.1` / JDK `17` / Android SDK（`compileSdk 34`, `minSdk 28`）。
+
+```powershell
+# 运行核心层 JVM 单元测试
+.\gradlew.bat :core:testDebugUnitTest
+
+# 构建桌面/模拟器测试宿主 APK
+.\gradlew.bat :mock-host:assembleDebug
+
+# 构建 LSPosed 模块 APK
+.\gradlew.bat :lsposed-module:assembleDebug
+```
+
+> 安装 `lsposed-module` 后，在 LSPosed 管理器中启用模块并勾选作用域：`ecarx.naviservice` 与 `com.baidu.naviauto`。详细进展与待实车验证项见 [PROGRESS.md](PROGRESS.md)。
 
 ---
 
 ## 分阶段路线图
 
-- **M0（已完成）**：逆向调研 E02 原厂 ROM 与百度 `22.2.1` 实包，完成零信任敌对审核并修正全部 P0/P1 协议与架构盲区。
-- **M1（下一步）**：搭建 PC Android 9 (API 28) 模拟器环境，开发 `core/` 与 `mock-host/`，在桌面跑通百度 `22.2.1` AES-GCM 握手、算路/搜索/TBT 回调，以及 **`drawCoDriveMap`（双 `surfaceTag`：`1280×480` + `1120×642`）+ `drawHUDEnlarge` 路口放大图**（可选对比 `drawHUDMap`）。
-- **M2**：开发 `lsposed-module/` 薄胶水层与“高德/百度”切换开关 UI；上车打通语音助手、默认地图与状态机接管、仪表盘与桌面卡片 TBT 诱导信息（箭头/路名/距离/ETA）及 12 声道验证。
-- **M3**：接通桌面卡片实时底图（Hook `MapSurfaceManager` 放行 `mapVendor=1` + 触发事件 `3105`）与仪表盘全屏地图飞屏（桥接侧自建 `1280×480` `Presentation`：底层 `drawCoDriveMap` + 侧边 `drawHUDEnlarge` 路口图 + 自绘自由宽度车道线，`f4362a` 指向承载 `Presentation` 的包名）。
+- **M0（已完成）**：逆向调研 E02 原厂 ROM 与百度 `22.2.1` 实包，完成零信任敌对审核、实刷破解包核验、实车语音链路核验及冷启动机制验证。
+- **M1（已完成）**：完成 `core/` 协议客户端（AES-GCM 握手、AIDL/Parcelable、6 大核心 Action）与 `mock-host/` 测试宿主，在 PC Android 9 (API 28) 模拟器上实拍跑通无界面冷启动、后台搜索/算路、TBT/ETA/车道线/限速回调，以及双 `surfaceTag` `drawCoDriveMap`（3D 车头朝上 + 精确车标偏移 + 退后台恢复）。
+- **M2（代码已打包，待实车验证）**：完成 `lsposed-module/`（v0.2.0）全部核心 Hook 与单地图互斥切换 UI（方案 A）：接管默认地图与状态机、打通语音搜索/算路/添加途经点/回家去公司/取消导航、通过 `E02NavMapper` 转发 TBT/ETA/限速/车道线与 HEV 绿叶遥测，并内置 `LbsPackageValidator` 放行、动态缩放 Hook、Trace 日志与构建版本追踪；下一步上车实测验证并校正冷门转向/车道编码及 12 声道混音。
+- **M3（待开始）**：接通桌面卡片实时底图（Hook `MapSurfaceManager` 放行 `mapVendor=1` + 触发事件 `3105` + `coDriveSetMapOffset`）与仪表盘全屏地图飞屏（桥接侧自建 `1280×480` `Presentation`：底层 `drawCoDriveMap` + 侧边 `drawHUDEnlarge` 路口图 + 自绘自由宽度车道线，`f4362a` 指向承载包名，对接方向盘中间键 `1222` 与退出导航自动关闭/可选巡航飞屏）。
