@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     @Volatile private var attachedWidgetActive = false
     @Volatile private var desiredEnlargeActive = false
     @Volatile private var attachedEnlargeActive = false
+    @Volatile private var pendingTestHcAndVia = false
 
     private var lbsStateText = "未连接"
     private var mapStateText = "未连接"
@@ -131,6 +132,14 @@ class MainActivity : Activity() {
                 appendLog("auto_mode=widget_only")
                 startWidgetOnly()
             }
+            "test_hc_and_via" -> {
+                appendLog("auto_mode=test_hc_and_via")
+                if (lbsClient.isConnected) {
+                    runTestHcAndVia()
+                } else {
+                    pendingTestHcAndVia = true
+                }
+            }
         }
     }
 
@@ -149,6 +158,10 @@ class MainActivity : Activity() {
                 lbsStateText = "已连接 key=$preview..."
                 appendLog("LBSApiService 握手成功 pid=${lbsClient.clientPid}, workKey=$preview...")
                 runOnUiThread { updateStatusBar() }
+                if (pendingTestHcAndVia) {
+                    pendingTestHcAndVia = false
+                    runTestHcAndVia()
+                }
             }
 
             override fun onDisconnected() {
@@ -243,6 +256,8 @@ class MainActivity : Activity() {
             "订阅全部监听" to { subscribeAllListeners() },
             "退订全部监听" to { unsubscribeAllListeners() },
             "搜索:加油站" to { searchGasStation() },
+            "查家/公司" to { queryHomeAndCompany() },
+            "加途经点" to { testAddViaPoint() },
             "算路:西湖" to { routePlanWestLake() },
             "算路:机场立交" to { routePlanAirportInterchange() },
             "取消导航" to { stopNavi() },
@@ -543,6 +558,64 @@ class MainActivity : Activity() {
             val resp = lbsClient.keywordSearch(SearchParams(keyword = "加油站", pageCount = 10))
             val taskId = codec.parseTaskId(resp.result)
             appendLog("keywordSearch 同步返回 => err=${resp.errorCode}, taskId=$taskId, raw=${resp.result}")
+        }
+    }
+
+    private fun runTestHcAndVia() {
+        runIpc("自动实测:get_hcinfo+add_via_point") {
+            val engineResp = lbsClient.isEngineInit()
+            val engineMsg = "TEST is_engine_init => err=${engineResp.errorCode}, result=${engineResp.result}"
+            Log.i(LOG_TAG, engineMsg)
+            appendLog(engineMsg)
+            queryHomeAndCompanySync()
+            testAddViaPointSync()
+        }
+    }
+
+    private fun queryHomeAndCompany() {
+        runIpc("查家/公司") {
+            queryHomeAndCompanySync()
+        }
+    }
+
+    private fun queryHomeAndCompanySync() {
+        for (isCompany in listOf(false, true)) {
+            val label = if (isCompany) "company(1)" else "home(0)"
+            runCatching {
+                val resp = lbsClient.getHomeOrCompanyInfo(isCompany)
+                val parsed = runCatching { codec.parseBaseSearchPoi(resp.result) }.getOrNull()
+                val msg = "TEST get_hcinfo[$label] => err=${resp.errorCode}, msg=${resp.errorMessage}, raw=${resp.result}, parsed=$parsed"
+                Log.i(LOG_TAG, msg)
+                appendLog(msg)
+            }.onFailure {
+                val msg = "TEST get_hcinfo[$label] EXCEPTION => ${it.javaClass.simpleName}: ${it.message}"
+                Log.e(LOG_TAG, msg, it)
+                appendLog(msg)
+            }
+        }
+    }
+
+    private fun testAddViaPoint() {
+        runIpc("加途经点") {
+            testAddViaPointSync()
+        }
+    }
+
+    private fun testAddViaPointSync() {
+        runCatching {
+            val via = BaseSearchPoi(
+                name = "天安门广场",
+                address = "东长安街",
+                location = GeoPoint(lat = 39.905489, lng = 116.397631),
+            )
+            val resp = lbsClient.addViaPoint(via)
+            val msg = "TEST add_via_point => err=${resp.errorCode}, msg=${resp.errorMessage}, raw=${resp.result}"
+            Log.i(LOG_TAG, msg)
+            appendLog(msg)
+        }.onFailure {
+            val msg = "TEST add_via_point EXCEPTION => ${it.javaClass.simpleName}: ${it.message}"
+            Log.e(LOG_TAG, msg, it)
+            appendLog(msg)
         }
     }
 

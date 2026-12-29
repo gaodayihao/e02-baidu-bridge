@@ -59,4 +59,16 @@ class E02NavMapperTest {
         assertEquals(80, info.limitSpeed)
         assertFalse(info.overSpeed)
     }
+
+    @Test
+    fun parsesBaiduDistanceStringsToMeters() {
+        assertEquals(29100, E02NavMapper.parseBaiduDistanceToMeters("29.1公里"))
+        assertEquals(1500, E02NavMapper.parseBaiduDistanceToMeters("1.5km"))
+        assertEquals(1500, E02NavMapper.parseBaiduDistanceToMeters("1.5 KM"))
+        assertEquals(350, E02NavMapper.parseBaiduDistanceToMeters("350米"))
+        assertEquals(800, E02NavMapper.parseBaiduDistanceToMeters("800"))
+        assertEquals(0, E02NavMapper.parseBaiduDistanceToMeters(""))
+        assertEquals(0, E02NavMapper.parseBaiduDistanceToMeters(null))
+        assertEquals(0, E02NavMapper.parseBaiduDistanceToMeters("未知"))
+    }
 }

@@ -2,10 +2,11 @@ package com.e02.baidubridge.lsposed.hook
 
 import android.app.AndroidAppHelper
 import com.e02.baidubridge.lsposed.config.BridgeConfig
+import com.e02.baidubridge.lsposed.config.BridgeLogger
 import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Hooks installed inside com.baidu.naviauto (official unmodified APK):
@@ -20,9 +21,10 @@ object BaiduHook {
         "com.e02.baidubridge.lsposed",
         "com.e02.baidubridge.mockhost",
     )
+    private val loggedAllowedCallers = ConcurrentHashMap.newKeySet<String>()
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
-        XposedBridge.log("${XposedEntry.TAG}: installing BaiduHook")
+        BridgeLogger.log("BaiduHook", "installing BaiduHook in ${lpparam.processName}")
         hookPackageValidator(lpparam.classLoader)
         hookCoDriveAutoLevel(lpparam.classLoader)
     }
@@ -42,12 +44,18 @@ object BaiduHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val uid = param.args[0] as Int
                         if (uid == 1000) {
+                            if (loggedAllowedCallers.add("uid:1000")) {
+                                BridgeLogger.log("BaiduHook", "LbsPackageValidator allowed uid=1000")
+                            }
                             param.result = true
                             return
                         }
                         val ctx = AndroidAppHelper.currentApplication()
                         val pkg = runCatching { ctx?.packageManager?.getNameForUid(uid) }.getOrNull()
                         if (pkg != null && allowedPackages.contains(pkg)) {
+                            if (loggedAllowedCallers.add("uid:$pkg")) {
+                                BridgeLogger.log("BaiduHook", "LbsPackageValidator allowed uid=$uid ($pkg)")
+                            }
                             param.result = true
                         }
                     }
@@ -62,15 +70,18 @@ object BaiduHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val pkg = param.args[0] as? String ?: return
                         if (allowedPackages.contains(pkg)) {
+                            if (loggedAllowedCallers.add("pkg:$pkg")) {
+                                BridgeLogger.log("BaiduHook", "LbsPackageValidator allowed pkg=$pkg")
+                            }
                             param.result = true
                         }
                     }
                 },
             )
 
-            XposedBridge.log("${XposedEntry.TAG}: hooked LbsPackageValidator")
+            BridgeLogger.log("BaiduHook", "HOOK OK: LbsPackageValidator.checkSignature(int/String)")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: failed to hook LbsPackageValidator: ${it.message}")
+            BridgeLogger.log("BaiduHook", "HOOK FAIL: LbsPackageValidator: ${it.message}")
         }
     }
 
@@ -92,16 +103,16 @@ object BaiduHook {
                             val controller = XposedHelpers.callMethod(offscreenView, "getMapViewController")
                                 ?: return@runCatching
                             XposedHelpers.callMethod(controller, "setMapAutoLevelStatus", true)
-                            XposedBridge.log("${XposedEntry.TAG}: enabled setMapAutoLevelStatus(true) on CoDriveMap")
+                            BridgeLogger.log("BaiduHook", "enabled setMapAutoLevelStatus(true) on CoDriveMap")
                         }.onFailure {
-                            XposedBridge.log("${XposedEntry.TAG}: setMapAutoLevelStatus failed: ${it.message}")
+                            BridgeLogger.log("BaiduHook", "setMapAutoLevelStatus failed: ${it.message}")
                         }
                     }
                 },
             )
-            XposedBridge.log("${XposedEntry.TAG}: hooked yx.c\$d.onMapLoaded")
+            BridgeLogger.log("BaiduHook", "HOOK OK: yx.c\$d.onMapLoaded")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: failed to hook yx.c\$d.onMapLoaded: ${it.message}")
+            BridgeLogger.log("BaiduHook", "HOOK FAIL: yx.c\$d.onMapLoaded: ${it.message}")
         }
     }
 

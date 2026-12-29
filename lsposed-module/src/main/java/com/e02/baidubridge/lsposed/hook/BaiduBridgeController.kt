@@ -15,7 +15,7 @@ import com.e02.baidubridge.core.protocol.RemainInfo
 import com.e02.baidubridge.core.protocol.RoutePlanParams
 import com.e02.baidubridge.core.protocol.SearchParams
 import com.e02.baidubridge.core.protocol.TurnInfo
-import de.robv.android.xposed.XposedBridge
+import com.e02.baidubridge.lsposed.config.BridgeLogger
 import de.robv.android.xposed.XposedHelpers
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -36,6 +36,10 @@ class BaiduBridgeController(
 
     private val pendingSearches = ConcurrentHashMap<Int, PendingSearch>()
     private var cachedGuideInfo: Any? = null
+    private var lastTurnLogKey: String = ""
+    private var lastTurnLogAtMs: Long = 0L
+    private var lastRemainLogAtMs: Long = 0L
+    private var lastSpeedLimitLog: Int = Int.MIN_VALUE
 
     private data class PendingSearch(
         val proxy: Any,
@@ -57,7 +61,7 @@ class BaiduBridgeController(
     fun start() {
         lbsClient.setCallback(object : BaiduLbsClient.Callback {
             override fun onConnected(workKeyBase64: String) {
-                XposedBridge.log("${XposedEntry.TAG}: LBS connected inside XSFNaviService")
+                BridgeLogger.log("Bridge", "LBS connected inside XSFNaviService (keyLen=${workKeyBase64.length})")
                 ipcExecutor.execute {
                     subscribeCoreListeners()
                     postMapStatus(STATUS_CONNECTED)
@@ -65,7 +69,7 @@ class BaiduBridgeController(
             }
 
             override fun onDisconnected() {
-                XposedBridge.log("${XposedEntry.TAG}: LBS disconnected inside XSFNaviService")
+                BridgeLogger.log("Bridge", "LBS disconnected inside XSFNaviService")
                 postMapStatus(STATUS_DISCONNECTED)
             }
 
@@ -74,16 +78,16 @@ class BaiduBridgeController(
             }
 
             override fun onError(message: String, cause: Throwable?) {
-                XposedBridge.log("${XposedEntry.TAG}: LBS error: $message (${cause?.message})")
+                BridgeLogger.log("Bridge", "LBS error: $message (${cause?.message})")
             }
         })
 
         ipcExecutor.execute {
             runCatching { BaiduLbsClient.startColdBootService(context) }
-                .onFailure { XposedBridge.log("${XposedEntry.TAG}: coldBoot FGS failed: ${it.message}") }
+                .onFailure { BridgeLogger.log("Bridge", "coldBoot FGS failed: ${it.message}") }
         }
         val bound = lbsClient.bind()
-        XposedBridge.log("${XposedEntry.TAG}: BaiduBridgeController.start() bind=$bound")
+        BridgeLogger.log("Bridge", "BaiduBridgeController.start() bind=$bound")
     }
 
     fun destroy() {
@@ -96,9 +100,9 @@ class BaiduBridgeController(
         for (fn in coreListeners) {
             runCatching {
                 val resp = lbsClient.addListener(fn)
-                XposedBridge.log("${XposedEntry.TAG}: ADD $fn => err=${resp.errorCode}")
+                BridgeLogger.log("Bridge", "ADD $fn => err=${resp.errorCode}")
             }.onFailure {
-                XposedBridge.log("${XposedEntry.TAG}: ADD $fn failed: ${it.message}")
+                BridgeLogger.log("Bridge", "ADD $fn failed: ${it.message}")
             }
         }
     }
@@ -113,14 +117,17 @@ class BaiduBridgeController(
             }
             runCatching {
                 val keyword = XposedHelpers.callMethod(requestModel, "getKeywords") as? String ?: ""
+                BridgeLogger.log("Bridge", "[E02->BAIDU] keywordSearch kw='$keyword'")
                 val resp = lbsClient.keywordSearch(SearchParams(keyword = keyword, pageCount = 10))
                 val taskId = codec.parseTaskId(resp.result)
+                BridgeLogger.log("Bridge", "[BAIDU->BRIDGE] keywordSearch err=${resp.errorCode} taskId=$taskId")
                 if (resp.errorCode == 0 && taskId != null) {
                     val pending = PendingSearch(proxy, requestModel, observer)
                     pendingSearches[taskId] = pending
                     mainHandler.postDelayed({
                         val stale = pendingSearches.remove(taskId)
                         if (stale != null) {
+                            BridgeLogger.log("Bridge", "[BRIDGE->E02] keywordSearch timeout taskId=$taskId")
                             invokeFail(stale.proxy, stale.requestModel, ERR_TIMEOUT, "Search timeout", stale.observer)
                         }
                     }, SEARCH_TIMEOUT_MS)
@@ -128,6 +135,7 @@ class BaiduBridgeController(
                     invokeFail(proxy, requestModel, ERR_NO_RESULT, resp.errorMessage ?: "Search error", observer)
                 }
             }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] keywordSearch exception: ${it.message}")
                 invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "Search exception", observer)
             }
         }
@@ -145,14 +153,17 @@ class BaiduBridgeController(
                 val dest = convertE02PoiToBaidu(destPoi)
                 val viasRaw = XposedHelpers.callMethod(requestModel, "getViaPoiInfos") as? List<*>
                 val vias = viasRaw?.mapNotNull { it?.let(::convertE02PoiToBaidu) } ?: emptyList()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] routePlan dest='${dest.name}' (${dest.location?.lat},${dest.location?.lng}) uid='${dest.uid}' vias=${vias.size}")
 
                 val resp = lbsClient.routePlan(RoutePlanParams(end = dest, vias = vias))
+                BridgeLogger.log("Bridge", "[BAIDU->E02] routePlan err=${resp.errorCode} msg=${resp.errorMessage}")
                 if (resp.errorCode == 0) {
                     invokeSuccess(proxy, requestModel, observer)
                 } else {
                     invokeFail(proxy, requestModel, resp.errorCode, resp.errorMessage ?: "RoutePlan failed", observer)
                 }
             }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] routePlan exception: ${it.message}")
                 invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "RoutePlan exception", observer)
             }
         }
@@ -178,7 +189,10 @@ class BaiduBridgeController(
                 }
                 val viaPoi = XposedHelpers.callMethod(requestModel, "getViaPoi")
                     ?: throw IllegalArgumentException("viaPoi is null")
-                val resp = lbsClient.addViaPoint(convertE02PoiToBaidu(viaPoi))
+                val baiduVia = convertE02PoiToBaidu(viaPoi)
+                BridgeLogger.log("Bridge", "[E02->BAIDU] viaModify action=$action name='${baiduVia.name}' (${baiduVia.location?.lat},${baiduVia.location?.lng}) uid='${baiduVia.uid}'")
+                val resp = lbsClient.addViaPoint(baiduVia)
+                BridgeLogger.log("Bridge", "[BAIDU->E02] addViaPoint err=${resp.errorCode} msg=${resp.errorMessage} result=${resp.result}")
                 if (resp.errorCode == 0) {
                     invokeSuccess(proxy, requestModel, observer)
                     runCatching {
@@ -186,7 +200,7 @@ class BaiduBridgeController(
                         val widgetHelper = XposedHelpers.callStaticMethod(widgetHelperClass, "a", context)
                         XposedHelpers.callMethod(widgetHelper, "a", arrayListOf(viaPoi), VENDOR_BAIDU)
                     }.onFailure {
-                        XposedBridge.log("${XposedEntry.TAG}: widget via sync failed: ${it.message}")
+                        BridgeLogger.log("Bridge", "widget via sync failed: ${it.message}")
                     }
                 } else {
                     invokeFail(
@@ -198,6 +212,7 @@ class BaiduBridgeController(
                     )
                 }
             }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] viaModify exception: ${it.message}")
                 invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "AddViaPoint exception", observer)
             }
         }
@@ -211,6 +226,7 @@ class BaiduBridgeController(
             }
             runCatching {
                 val favType = XposedHelpers.callMethod(requestModel, "getFavoriteType") as? Int ?: 0
+                BridgeLogger.log("Bridge", "[E02->BAIDU] getFavoritePois type=$favType")
                 val targets = when (favType) {
                     1 -> listOf(false to 1)
                     2 -> listOf(true to 2)
@@ -225,6 +241,7 @@ class BaiduBridgeController(
                 val resultList = ArrayList<Any>()
                 for ((isCompany, e02Type) in targets) {
                     val resp = lbsClient.getHomeOrCompanyInfo(isCompany)
+                    BridgeLogger.log("Bridge", "[BAIDU->BRIDGE] get_hcinfo company=$isCompany err=${resp.errorCode} result=${resp.result}")
                     if (resp.errorCode != 0) continue
                     val poi = runCatching { codec.parseBaseSearchPoi(resp.result) }.getOrNull() ?: continue
                     val loc = poi.location
@@ -246,13 +263,16 @@ class BaiduBridgeController(
                 }
 
                 if (resultList.isEmpty()) {
+                    BridgeLogger.log("Bridge", "[BRIDGE->E02] getFavoritePois empty -> 10023")
                     invokeFail(proxy, requestModel, ERR_NO_RESULT, "No favorite POI found", observer)
                 } else {
+                    BridgeLogger.log("Bridge", "[BRIDGE->E02] getFavoritePois ok count=${resultList.size}")
                     val rsp = XposedHelpers.newInstance(rspClass, requestModel)
                     XposedHelpers.callMethod(rsp, "setFavoritePoiInfoList", resultList)
                     invokeSuccess(proxy, rsp, observer)
                 }
             }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] getFavoritePois exception: ${it.message}")
                 invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "GetFavoritePois exception", observer)
             }
         }
@@ -266,7 +286,9 @@ class BaiduBridgeController(
             }
             runCatching {
                 val poiType = XposedHelpers.callMethod(requestModel, "getPoiType") as? Int ?: 0
+                BridgeLogger.log("Bridge", "[E02->BAIDU] specialPoiNavi poiType=$poiType")
                 val resp = lbsClient.startNaviToHomeOrCompany(isCompany = poiType != 0)
+                BridgeLogger.log("Bridge", "[BAIDU->E02] startNaviToHomeOrCompany err=${resp.errorCode} msg=${resp.errorMessage}")
                 if (resp.errorCode == 0) {
                     invokeSuccess(proxy, requestModel, observer)
                 } else {
@@ -279,6 +301,7 @@ class BaiduBridgeController(
                     )
                 }
             }.onFailure {
+                BridgeLogger.log("Bridge", "[BRIDGE] specialPoiNavi exception: ${it.message}")
                 invokeFail(proxy, requestModel, ERR_NO_RESULT, it.message ?: "SpecialPoiNavi exception", observer)
             }
         }
@@ -286,25 +309,45 @@ class BaiduBridgeController(
 
     fun stopNavi() {
         ipcExecutor.execute {
-            runCatching { lbsClient.stopNavi() }
+            runCatching {
+                val resp = lbsClient.stopNavi()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] stopNavi err=${resp.errorCode}")
+            }.onFailure {
+                BridgeLogger.log("Bridge", "stopNavi failed: ${it.message}")
+            }
         }
     }
 
     fun goHome() {
         ipcExecutor.execute {
-            runCatching { lbsClient.startNaviToHomeOrCompany(isCompany = false) }
+            runCatching {
+                val resp = lbsClient.startNaviToHomeOrCompany(isCompany = false)
+                BridgeLogger.log("Bridge", "[E02->BAIDU] goHome err=${resp.errorCode}")
+            }.onFailure {
+                BridgeLogger.log("Bridge", "goHome failed: ${it.message}")
+            }
         }
     }
 
     fun goCompany() {
         ipcExecutor.execute {
-            runCatching { lbsClient.startNaviToHomeOrCompany(isCompany = true) }
+            runCatching {
+                val resp = lbsClient.startNaviToHomeOrCompany(isCompany = true)
+                BridgeLogger.log("Bridge", "[E02->BAIDU] goCompany err=${resp.errorCode}")
+            }.onFailure {
+                BridgeLogger.log("Bridge", "goCompany failed: ${it.message}")
+            }
         }
     }
 
     fun openMap() {
         ipcExecutor.execute {
-            runCatching { lbsClient.openMap() }
+            runCatching {
+                val resp = lbsClient.openMap()
+                BridgeLogger.log("Bridge", "[E02->BAIDU] openMap err=${resp.errorCode}")
+            }.onFailure {
+                BridgeLogger.log("Bridge", "openMap failed: ${it.message}")
+            }
         }
     }
 
@@ -340,6 +383,7 @@ class BaiduBridgeController(
                 XposedHelpers.callMethod(poi, "setName", item.name)
                 XposedHelpers.callMethod(poi, "setAddress", item.address)
                 XposedHelpers.callMethod(poi, "setUid", item.uid)
+                XposedHelpers.callMethod(poi, "setDistance", E02NavMapper.parseBaiduDistanceToMeters(item.distance))
                 val loc = item.location
                 if (loc != null) {
                     val latLng = XposedHelpers.newInstance(latLngClass, loc.lat, loc.lng)
@@ -348,9 +392,10 @@ class BaiduBridgeController(
                 poiList.add(poi)
             }
             XposedHelpers.callMethod(rsp, "setPoiInfoList", poiList)
+            BridgeLogger.log("Bridge", "[BRIDGE->E02] searchEvent taskId=${result.taskId} count=${poiList.size} first='${result.datas.first().name}'")
             invokeSuccess(pending.proxy, rsp, pending.observer)
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: build RspPoiResult failed: ${it.message}")
+            BridgeLogger.log("Bridge", "build RspPoiResult failed: ${it.message}")
             invokeFail(pending.proxy, pending.requestModel, ERR_NO_RESULT, it.message ?: "Build failed", pending.observer)
         }
     }
@@ -367,8 +412,15 @@ class BaiduBridgeController(
             XposedHelpers.callMethod(guide, "setCurRoadName", first.roadName)
             XposedHelpers.callMethod(guide, "setCustomTBTEnabled", false)
             postBusEvent(EVT_GUIDE_INFO, guide)
+            val key = "${first.turnKind}|${first.isStraight}|${first.nextRoadName}"
+            val now = System.currentTimeMillis()
+            if (key != lastTurnLogKey || now - lastTurnLogAtMs >= 5_000L) {
+                lastTurnLogKey = key
+                lastTurnLogAtMs = now
+                BridgeLogger.log("Bridge", "[TBT] turnKind=${first.turnKind}(straight=${first.isStraight})->turnId=$turnId dist=${first.distanceToNextTurn}m next='${first.nextRoadName}' cur='${first.roadName}'")
+            }
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: handleTurnInfo failed: ${it.message}")
+            BridgeLogger.log("Bridge", "handleTurnInfo failed: ${it.message}")
         }
     }
 
@@ -379,8 +431,13 @@ class BaiduBridgeController(
             XposedHelpers.callMethod(guide, "setRemainDistance", remain.remainDistance)
             XposedHelpers.callMethod(guide, "setRemainTime", remain.remainTime)
             postBusEvent(EVT_GUIDE_INFO, guide)
+            val now = System.currentTimeMillis()
+            if (now - lastRemainLogAtMs >= 5_000L) {
+                lastRemainLogAtMs = now
+                BridgeLogger.log("Bridge", "[ETA] remainDist=${remain.remainDistance}m remainTime=${remain.remainTime}s")
+            }
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: handleRemainInfo failed: ${it.message}")
+            BridgeLogger.log("Bridge", "handleRemainInfo failed: ${it.message}")
         }
     }
 
@@ -402,20 +459,26 @@ class BaiduBridgeController(
                 XposedHelpers.callMethod(lanesInfo, "setDrive_way_enabled", true)
                 XposedHelpers.callMethod(lanesInfo, "setDrive_way_size", items.size)
                 val list = ArrayList<Any>(items.size)
+                val summary = StringBuilder()
                 for ((idx, item) in items.withIndex()) {
                     val bean = XposedHelpers.newInstance(beanClass)
                     val iconId = E02NavMapper.mapLaneItemToE02LaneIcon(item)
                     XposedHelpers.callMethod(bean, "setDrive_way_number", idx + 1)
                     XposedHelpers.callMethod(bean, "setDrive_way_lane_Back_icon", iconId.toString())
                     list.add(bean)
+                    if (summary.isNotEmpty()) summary.append(",")
+                    val dirs = item.directionList.joinToString("/") { "${it.direction}:${it.validType}" }
+                    summary.append("[$dirs]->$iconId")
                 }
                 XposedHelpers.callMethod(lanesInfo, "setDrive_way_info", list)
+                BridgeLogger.log("Bridge", "[LANE] status=${param.status} count=${items.size} $summary")
             } else {
                 XposedHelpers.callMethod(lanesInfo, "setDrive_way_enabled", false)
+                BridgeLogger.log("Bridge", "[LANE] status=${param.status} HIDE")
             }
             postBusEvent(EVT_LANE_INFO, lanesInfo)
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: handleLaneInfo failed: ${it.message}")
+            BridgeLogger.log("Bridge", "handleLaneInfo failed: ${it.message}")
         }
     }
 
@@ -429,13 +492,18 @@ class BaiduBridgeController(
             val entity = XposedHelpers.newInstance(limitClass, VENDOR_BAIDU)
             XposedHelpers.callMethod(entity, "setSpeedLimit", info.limitSpeed)
             postBusEvent(EVT_SPEED_LIMIT, entity)
+            if (info.limitSpeed != lastSpeedLimitLog) {
+                lastSpeedLimitLog = info.limitSpeed
+                BridgeLogger.log("Bridge", "[SPEED_LIMIT] limit=${info.limitSpeed} cur=${info.currentSpeed} over=${info.overSpeed}")
+            }
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: handleSpeedLimit failed: ${it.message}")
+            BridgeLogger.log("Bridge", "handleSpeedLimit failed: ${it.message}")
         }
     }
 
     private fun handleNaviStatus(resultJson: String?) {
         val state = resultJson?.trim()?.removeSurrounding("\"")?.toIntOrNull() ?: return
+        BridgeLogger.log("Bridge", "[NAVI_STATUS] raw=$state")
         // Baidu: 1 = navigating (starts HEV green leaf via XSFNaviService), 0 = stopped
         when (state) {
             1 -> postMapStatus(STATUS_NAVI_START)
@@ -449,8 +517,9 @@ class BaiduBridgeController(
             val entity = XposedHelpers.newInstance(statusClass, VENDOR_BAIDU)
             XposedHelpers.callMethod(entity, "setStatus", status)
             postBusEvent(EVT_MAP_STATUS, entity)
+            BridgeLogger.log("Bridge", "[BRIDGE->E02] bz(2002) status=$status")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: postMapStatus($status) failed: ${it.message}")
+            BridgeLogger.log("Bridge", "postMapStatus($status) failed: ${it.message}")
         }
     }
 
@@ -489,15 +558,16 @@ class BaiduBridgeController(
         runCatching {
             XposedHelpers.callMethod(proxy, "b", model, observer)
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: invokeSuccess failed: ${it.message}")
+            BridgeLogger.log("Bridge", "invokeSuccess failed: ${it.message}")
         }
     }
 
     private fun invokeFail(proxy: Any, model: Any, code: Int, message: String, observer: Any) {
+        BridgeLogger.log("Bridge", "[BRIDGE->E02] FAIL code=$code msg='$message'")
         runCatching {
             XposedHelpers.callMethod(proxy, "a", model, code, message, observer)
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: invokeFail failed: ${it.message}")
+            BridgeLogger.log("Bridge", "invokeFail failed: ${it.message}")
         }
     }
 

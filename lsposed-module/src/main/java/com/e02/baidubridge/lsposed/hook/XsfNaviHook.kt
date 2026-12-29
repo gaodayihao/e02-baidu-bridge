@@ -2,8 +2,8 @@ package com.e02.baidubridge.lsposed.hook
 
 import android.content.Context
 import com.e02.baidubridge.lsposed.config.BridgeConfig
+import com.e02.baidubridge.lsposed.config.BridgeLogger
 import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 
@@ -18,7 +18,8 @@ object XsfNaviHook {
     private var controller: BaiduBridgeController? = null
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
-        XposedBridge.log("${XposedEntry.TAG}: installing XsfNaviHook (baiduMode=${BridgeConfig.isBaiduModeInHook()})")
+        val settings = BridgeConfig.readInHook()
+        BridgeLogger.log("XsfHook", "installing XsfNaviHook (mode=${settings.activeMap}, zoom=${settings.dynamicZoomMode})")
         val cl = lpparam.classLoader
         hookDefaultMapMonitors(cl)
         hookMapManager(cl)
@@ -37,6 +38,7 @@ object XsfNaviHook {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val ready = param.args[0] as? Boolean ?: return
                         if (ready) {
+                            BridgeLogger.log("XsfHook", "DefaultMapMonitor(k) ready -> force vendor=1")
                             postDefaultMapEvent(cl, 1)
                         }
                     }
@@ -53,15 +55,16 @@ object XsfNaviHook {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val category = param.args[0] as? String
                         if (category == "map") {
+                            BridgeLogger.log("XsfHook", "DefaultMapMonitor(j) intercepted map=${param.args[1]} -> force vendor=1")
                             postDefaultMapEvent(cl, 1)
                             param.result = null
                         }
                     }
                 },
             )
-            XposedBridge.log("${XposedEntry.TAG}: hooked DefaultMapMonitor (j/k)")
+            BridgeLogger.log("XsfHook", "HOOK OK: DefaultMapMonitor (j/k)")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: hookDefaultMapMonitors failed: ${it.message}")
+            BridgeLogger.log("XsfHook", "HOOK FAIL: DefaultMapMonitor: ${it.message}")
         }
     }
 
@@ -112,9 +115,9 @@ object XsfNaviHook {
                     }
                 },
             )
-            XposedBridge.log("${XposedEntry.TAG}: hooked MapManager (cf)")
+            BridgeLogger.log("XsfHook", "HOOK OK: MapManager (cf)")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: hookMapManager failed: ${it.message}")
+            BridgeLogger.log("XsfHook", "HOOK FAIL: MapManager (cf): ${it.message}")
         }
     }
 
@@ -298,9 +301,9 @@ object XsfNaviHook {
                 },
             )
 
-            XposedBridge.log("${XposedEntry.TAG}: hooked BaiduMapProxy (g), ai.run(), u.run(), g.i(NaviBaseModel, d) & bh.y()")
+            BridgeLogger.log("XsfHook", "HOOK OK: BaiduMapProxy (g.s/f/k/i/j/l/f(m,d)/e(m,d)/i(m,d)), ai.run(), u.run() & bh.y()")
         }.onFailure {
-            XposedBridge.log("${XposedEntry.TAG}: hookBaiduMapProxy failed: ${it.message}")
+            BridgeLogger.log("XsfHook", "HOOK FAIL: BaiduMapProxy: ${it.message}")
         }
     }
 

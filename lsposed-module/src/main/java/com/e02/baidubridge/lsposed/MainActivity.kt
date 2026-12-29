@@ -17,6 +17,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import com.e02.baidubridge.lsposed.config.BridgeConfig
+import com.e02.baidubridge.lsposed.config.BridgeLogger
 import com.e02.baidubridge.lsposed.config.BridgeSettings
 import com.e02.baidubridge.lsposed.config.MapModeSwitcher
 import java.text.SimpleDateFormat
@@ -45,9 +46,10 @@ class MainActivity : Activity() {
 
         executor.execute {
             rootOk = MapModeSwitcher.checkRootAvailable()
+            val logReady = if (rootOk) BridgeLogger.ensureWritableViaSu() else false
             runOnUiThread {
                 refreshStatus()
-                appendLog("初始化完成: LSPosed=${isModuleActive()}, Root=$rootOk, 当前地图=${settings.activeMap}")
+                appendLog("初始化完成: LSPosed=${isModuleActive()}, Root=$rootOk, 日志文件可写=$logReady, 当前地图=${settings.activeMap}")
             }
         }
     }
@@ -188,6 +190,55 @@ class MainActivity : Activity() {
         toolRow.addView(btnRestartNs, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(6) })
         toolRow.addView(btnColdBoot, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         leftCol.addView(toolRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+
+        val logRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnReadLog = Button(this).apply {
+            text = "读取 Hook 日志"
+            textSize = 11f
+            isAllCaps = false
+            setOnClickListener {
+                executor.execute {
+                    val content = BridgeLogger.readTailViaSu(200)
+                    runOnUiThread {
+                        logBuffer.setLength(0)
+                        logBuffer.append(content).append('\n')
+                        tvLog.text = logBuffer.toString()
+                        logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+                    }
+                }
+            }
+        }
+        val btnExportLog = Button(this).apply {
+            text = "导出到 Download"
+            textSize = 11f
+            isAllCaps = false
+            setOnClickListener {
+                executor.execute {
+                    val dst = BridgeLogger.exportToDownloadViaSu()
+                    appendLog(if (dst != null) "日志已导出: $dst" else "日志导出失败（请检查 Root 或日志文件是否存在）")
+                }
+            }
+        }
+        val btnClearLog = Button(this).apply {
+            text = "清空日志"
+            textSize = 11f
+            isAllCaps = false
+            setOnClickListener {
+                logBuffer.setLength(0)
+                tvLog.text = ""
+                executor.execute {
+                    val ok = BridgeLogger.clearViaSu()
+                    appendLog("已清空日志 (文件清空=$ok)")
+                }
+            }
+        }
+        logRow.addView(btnReadLog, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(4) })
+        logRow.addView(btnExportLog, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(4) })
+        logRow.addView(btnClearLog, LinearLayout.LayoutParams(0, WRAP_CONTENT, 0.8f))
+        leftCol.addView(logRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
 
         body.addView(leftCol, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.15f).apply { rightMargin = dp(10) })
 

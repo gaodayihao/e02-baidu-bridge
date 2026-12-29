@@ -144,4 +144,18 @@ object E02NavMapper {
             else -> if (anyBright) 15 else 0
         }
     }
+
+    private val distanceNumberRegex = Regex("""(\d+(?:\.\d+)?)""")
+
+    /**
+     * Converts Baidu formatted distance strings (e.g. "29.1公里", "1.5km", "350米", "800")
+     * into integer meters required by ECARX PoiInfo.setDistance(int).
+     */
+    fun parseBaiduDistanceToMeters(raw: String?): Int {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return 0
+        val value = distanceNumberRegex.find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: return 0
+        val isKm = text.contains("公里") || text.contains("km", ignoreCase = true)
+        return Math.round(if (isKm) value * 1000.0 else value).toInt()
+    }
 }
