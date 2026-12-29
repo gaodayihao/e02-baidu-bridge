@@ -49,7 +49,7 @@ class MainActivity : Activity() {
             val logReady = if (rootOk) BridgeLogger.ensureWritableViaSu() else false
             runOnUiThread {
                 refreshStatus()
-                appendLog("初始化完成: LSPosed=${isModuleActive()}, Root=$rootOk, 日志文件可写=$logReady, 当前地图=${settings.activeMap}")
+                appendLog("初始化完成: build=v${BuildConfig.VERSION_NAME}(${BuildConfig.BUILD_GIT_HASH} ${BuildConfig.BUILD_TIME}), LSPosed=${isModuleActive()}, Root=$rootOk, 日志文件可写=$logReady, 当前地图=${settings.activeMap}")
             }
         }
     }
@@ -72,8 +72,8 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "E02 百度地图 22.2.1 桥接控制台 (M2)"
-            textSize = 20f
+            text = "E02 百度地图 22.2.1 桥接控制台  v${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_GIT_HASH} · ${BuildConfig.BUILD_TIME})"
+            textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#E6EDF3"))
         }
