@@ -5,8 +5,8 @@
 | 阶段 | 状态 | 目标 |
 | --- | --- | --- |
 | **M0：逆向调研与协议定稿** | **已完成** | 完成 E02 原厂 ROM 与百度 `22.2.1` 协议分析，**完成零信任敌对审核并修正全部 P0/P1 盲区** |
-| **M1：桌面 Mock 与百度 Core** | **待开始（下一步）** | PC Android 9 模拟器跑通 `LBSApiService` + **`drawCoDriveMap`（双 `surfaceTag`）+ `drawHUDEnlarge`**（可选对比 `drawHUDMap`） |
-| **M2：E02 语音 + 切换 + TBT** | 待开始 | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音、TBT 诱导与 12 声道 |
+| **M1：桌面 Mock 与百度 Core** | **已完成** | PC Android 9 模拟器跑通 `LBSApiService`、冷启动后台搜索与出图、TBT/ETA/车道线/限速及 **双 `drawCoDriveMap`（3D 车头朝上 + 精确偏移）** |
+| **M2：E02 语音 + 切换 + TBT** | **待开始（下一步）** | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音、TBT 诱导与 12 声道 |
 | **M3：动态底图卡片 + 仪表飞屏** | 待开始 | `MapSurfaceManager` + 事件 `3105` 接通卡片底图；桥接侧自建 `Presentation` 实现仪表全屏投屏 |
 
 ---
@@ -35,15 +35,15 @@
 
 ## M1 任务清单（下一步）
 
-- [ ] 本机安装/确认 Android Studio 与 Android 9（API 28）模拟器（支持 `armeabi-v7a` 或带 ARM 转译的镜像）
-- [ ] 验证百度 `22.2.1` APK 在模拟器（及备选小米平板 8）中正常启动与定位模拟
-- [ ] 建立 Gradle 多模块骨架（`core/`、`mock-host/`、`lsposed-module/`）
-- [ ] 在 `core/` 编写 AIDL 定义（`IMapAutoAPIService`、`IEventListener`、`IMapAidlService`）及精确 Parcelable（`HudMapConfig`、`CoDriveMapConfig`）
-- [ ] 实现 `LBSApiService` 绑定（`cookie == pid`）、`on_sync_connect_state` 握手、`AES/GCM/NoPadding`（`GCMParameterSpec(128, iv)` + 允许 Base64 换行）+ JVM 单元测试
-- [ ] 实现 6 个核心 Action 的数据模型（`route_plan`、`request_keyword_search` 异步回调、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、基础类型 `PrimitiveDataParser`）
-- [ ] 在 `mock-host/` 实现测试面板：发起算路/关键词搜索/取消导航/静音，实时显示 TBT / ETA / 车道线 / 限速回调日志
-- [ ] 在 `mock-host/` 实现双 `SurfaceView`（`1280×480` + `1120×642`）+ 路口图小 `SurfaceView`，**主力使用双 `surfaceTag` 的 `drawCoDriveMap` + `drawHUDEnlarge`**（可选对比 `drawHUDMap`，勿用空壳 `drawMutiScreenMap`）验证并发渲染、帧率与销毁重建
-- [ ] 在 `mock-host/` 验证**冷启动（Cold Boot）**：`am force-stop com.baidu.naviauto` 后仅绑定 `LBSApiService` / 启动 `ForeGroundBroadcastExposeService`（带 `extra_from_external=true`），确认无需打开 `MapsActivity` 即可收到 `isEngineInit == true`、发起后台 `request_keyword_search` 并让 `drawCoDriveMap` 正常出图
+- [x] 准备第三方 Android 9（API 28）模拟器（`emulator-5554`，API `28`，`armeabi-v7a` 转译 + Root `uid=0`；本机命令行构建环境 `D:\Android` JDK 17 + Android SDK + `adb` 已就绪，无需 Android Studio）
+- [x] 验证百度 `22.2.1` APK 在模拟器（及备选小米平板 8）中正常启动与定位模拟（`emulator-5554` 安装启动 `MapsActivity` 并确认出图）
+- [x] 建立 Gradle 多模块骨架（`core/`、`mock-host/`、`lsposed-module/`）
+- [x] 在 `core/` 编写 AIDL 定义（`IMapAutoAPIService`、`IEventListener`、`IMapAidlService`）及精确 Parcelable（`HudMapConfig`、`CoDriveMapConfig`、`MutiOtherParam`）
+- [x] 实现 `LBSApiService` 绑定（`cookie == pid`）、`on_sync_connect_state` 握手、`AES/GCM/NoPadding`（`GCMParameterSpec(128, iv)` + 允许 Base64 换行）+ JVM 单元测试
+- [x] 实现 6 个核心 Action 的数据模型（`route_plan`、`request_keyword_search` 异步回调、`List<TurnInfo>`、`RemainInfo`、`LaneInfoParam`、基础类型 `PrimitiveDataParser`）
+- [x] 在 `mock-host/` 实现测试面板：发起算路/关键词搜索/取消导航/静音，实时显示 TBT / ETA / 车道线（`0=SHOW/1=UPDATE/2=HIDE`，已实测 `3/4/5/7` 车道）/ 限速回调日志（已实测 `requestMap` 须用 `Map<String, Any?>`）
+- [x] 在 `mock-host/` 实现双 `SurfaceView` + 路口图小 `SurfaceView` 与 `ICoDriveMapAidlApi` 视角控制，**主力双 `surfaceTag` `drawCoDriveMap` 并发渲染、3D 车头朝上、精确车标偏移及退后台重建自动恢复均已实拍验证**（待补充：短途立交路线触发 `drawHUDEnlarge` 路口放大图实测）
+- [x] 在 `mock-host/` 验证**冷启动（Cold Boot）**：`am force-stop` 后全程不打开 `MapsActivity`，仅拉起 `ForeGroundBroadcastExposeService` + 绑定 `LBSApiService` 即可完成 `is_engine_init == true`、无界面双屏出图以及后台 `request_keyword_search`（实测 `taskId=3, count=10, first=中国石化加油站(北顺利站) (29.1公里)`，`AreaSearchPoi.distance` 已修正为 `String`）
 
 ---
 
@@ -68,6 +68,7 @@
 - [ ] 实现飞屏生命周期联动：默认**仅导航态允许按键投屏，退出导航自动调用 `setPresentationToDimSwitch(..., false)` 关闭飞屏并释放渲染**；模块设置提供可选开关**“允许巡航时飞屏”**（巡航态保持 `V2DIM State = 1` + `fpsHome = 10`）
 - [ ] 验证冷启动、前后台切换、熄火休眠唤醒、切回高德兜底时的 Surface 与 Presentation 生命周期
 - [ ] 调优仪表/卡片缩放等级（`mapLevel`）、DPI（`customDpi`）、车标偏移（`offsetX`/`offsetY`）、帧率及元素显隐，避免与原厂仪表 UI 重叠
+  - **已拍板默认偏好**：双 **`drawCoDriveMap`** + **3D 车头朝上（`BIRDVIEW = 1`）** + **仪表中间偏下 `(0, -0.22*h)` / 卡片右下 `(+0.22*w, -0.18*h)`** + **动态缩放可配置（默认开启：M2/M3 经 LSPosed 在 `yx/c.java` `onMapLoaded` 补调 `setMapAutoLevelStatus(true)`；并提供「自动动态缩放 / 跟随主屏缩放 / 独立固定」开关）** + 底部 Logo 水印按需容器底部裁切约 `50px`
 
 ---
 

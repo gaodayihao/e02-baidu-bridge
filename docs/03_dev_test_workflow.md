@@ -4,17 +4,30 @@
 
 ---
 
-## 1. M1 主力环境：PC Android Studio + Android 9 (API 28) 模拟器
+## 1. M1 主力环境：轻量命令行工具链 + 第三方 Android 9 (API 28) 模拟器
+
+### 本地构建环境（无需 Android Studio）
+- 本机已就绪：`D:\Android\jdk17`（Temurin JDK 17，`JAVA_HOME` 已配置）、`D:\Android\Sdk`（`ANDROID_HOME` / `ANDROID_SDK_ROOT` 已配置，含 `android-34/35/36` 与 `build-tools 34~36`）、Gradle 缓存 `D:\Android\gradle` 以及 `adb`。
+- 工程使用 `compileSdk = 34` + `minSdk = 28` + `targetSdk = 28`，直接通过 Gradle 命令行编译打包 APK，无需安装 Android Studio。
 
 ### 为什么首选 API 28 模拟器？
 - 与 E02 真机系统版本完全一致（Android 9 / API 28），不会踩 Android 11+ 包可见性、后台限制、前台服务类型等额外坑。
-- 百度 `22.2.1` 仅包含 `armeabi-v7a` 原生库：
-  - 在 x86/x86_64 模拟器上优先选择带 **ARM 兼容转译（libhoudini / ndk_translation）** 的 Android 9 镜像（如部分带 Google Play / 第三方模拟器 Android 9 镜像）；
-  - 安装前实测 `adb install BaiduMapForAuto_AndroidPhone_x320001.apk`，确认无 `INSTALL_FAILED_NO_MATCHING_ABIS` 且能进入主地图。
+- 百度 `22.2.1` 仅包含 `armeabi-v7a` 原生库，推荐直接选用内置 **Android 9（API 28）内核**、自带 ARM 转译（`armeabi-v7a`）、Root 与 ADB 的第三方模拟器：
+  - **雷电模拟器 9（LDPlayer 9）**：默认即 Android 9（API 28），自带 `armeabi-v7a` 转译、一键 Root 与虚拟定位；
+  - **BlueStacks 5**（若 Windows 开启了 Hyper-V / WSL2 不想关闭）：通过多开管理器新建 **Pie 64-bit（Android 9）** 实例并开启 ADB 调试。
+- 安装并连接 ADB 后执行快速验收：
+  ```bash
+  adb devices
+  adb shell getprop ro.build.version.sdk      # 应输出 28
+  adb shell getprop ro.product.cpu.abilist    # 应包含 armeabi-v7a
+  adb install BaiduMapForAuto_AndroidPhone_x320001.apk
+  ```
+  确认无 `INSTALL_FAILED_NO_MATCHING_ABIS` 且能正常进入主地图。
 
-### 模拟 `LbsPackageValidator` 放行（二选一）
-1. **推荐（贴近真机）**：模拟器开启 Root + 安装 LSPosed，写一行调试 Hook 放行 `LbsPackageValidator.checkSignature(int)`（或把 `mock-host` 放到 `/system/priv-app` 并用模拟器的平台签名/UID 1000 运行）。
-2. **最省事（仅本地测试）**：仅用于家里调试，将测试用百度 APK 的 `LbsPackageValidator.checkSignature` 临时改为返回 `true` 重签；**上车时仍使用未修改的官方原包**。
+### 模拟 `LbsPackageValidator` 放行（实测最佳实践）
+- **切勿修改/重签百度官方 APK**：百度 `22.2.1` 引擎启动时自校验官方签名，重签会弹 `鉴权解析失败，请检查鉴权文件的正确性` 并导致进程循环退出；且 `apktool b` 会丢失混淆资源（如 `res/XSv.xml`）导致打开 `MapsActivity` 闪退。
+- **推荐做法（已实测一次通过）**：雷电 9 等 Android 9 模拟器的系统 `android` 平台证书为公开标准 AOSP `platform.x509.pem`（SHA256 `C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1:1F:51:19:2A:B8`）。直接用匹配的 AOSP `platform.pk8` + `platform.x509.pem` 对 **`mock-host-debug.apk`** 签名，即可直接命中官方百度原包的 `LbsPackageValidator.isSystem()`，**100% 保持百度原包未修改**。
+- **Surface 生命周期经验**：退后台切去主屏时会触发 `surfaceDestroyed`；宿主须保留“期望渲染态”，仅销毁已挂载句柄，切回 `surfaceChanged` 时按实际像素宽高与 `customDpi` 自动重挂。
 
 ### `mock-host/` 联调面板设计
 - **指令区**：模拟“导航到 XX”（`route_plan`）、“搜索加油站”（`request_keyword_search`，验证同步 `taskId` + 异步 `onEvent`）、“取消导航”、“静音/取消静音”（`set_ttsopen` 纯字符串 `"true"`/`"false"`）、“回后台”。

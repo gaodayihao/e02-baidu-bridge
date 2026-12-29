@@ -116,9 +116,10 @@ interface IEventListener {
   "errorCode": 0,
   "errorMessage": "success",
   "result": "<function-specific JSON string>",
-  "requestMap": {}
+  "requestMap": { "9613": [1001] }
 }
 ```
+> **实测避坑**：`requestMap` 的值实际为 **整型数组**（`Map<String, List<Int>>`），客户端须使用 `Map<String, Any?>` 反序列化，否则 Gson 会抛 `Expected a string but was BEGIN_ARRAY`。
 
 ### 3.4 M1/M2 必用核心 Action 的精确 JSON Schema
 
@@ -138,6 +139,7 @@ interface IEventListener {
 2. **`request_keyword_search`**（`SearchParams`）
    - 请求 `data`：`{ "keyword": "", "subKeyword": "", "curPageNum": 0, "pageCount": 10, "radius": 0, "brandId": 0, "netMode": 0, "centerPoint": GeoPoint, "districtId": 0 }`
    - **同步 `send()` 仅返回 `taskId`（`Integer`）**；真正结果通过 `IEventListener.onEvent` **异步推送** `SearchResult<AreaSearchPoi>`（`{ "taskId": 1, "datas": [...] }`）。
+   - **实测避坑**：`AreaSearchPoi.distance` 为 **字符串**（如 `"29.1公里"`），而非整型米数；已实测冷启动无界面下可正常返回完整 POI 列表。
 
 3. **`add_on_turn_info_change_listener`**（`TurnInfo`）
    - 异步推送 `result` 为 **`List<TurnInfo>`（JSON 数组，非单个对象！）**
@@ -190,6 +192,7 @@ interface IEventListener {
    }
    ```
    > 注意：不再是旧版 `hudsdk` 的 9 位掩码字符串（如 `"010000000"`），而是结构化对象数组。
+   > **实测 `status` 枚举**：`0 = SHOW`、`1 = UPDATE`、`2 = HIDE`（已在模拟器实时验证 `3/4/5/7` 车道推送；切勿把 `status == 0` 误判为隐藏）。
 
 6. **基础类型控制接口（`PrimitiveDataParser`）**
    - 如 `set_ttsopen`、`start_navi`、`zoom_map` 等，其 `APIRequest.data` 是 **纯字符串**（如 `"true"`、`"false"`、`"1"`），而非 JSON 对象。
@@ -280,6 +283,18 @@ Package: `com.baidu.naviauto.imaplbs.bean.CoDriveMapConfig`
 | 11 | `fpsNavi` | `int` | `20` | 导航态帧率 |
 | 12 | `fpsNaviLevel200` | `int` | `20` | 200 比例尺导航帧率 |
 | 13 | `fpsInteractive` | `int` | `20` | 交互态帧率 |
+
+### 4.3 `ICoDriveMapAidlApi`（同 Binder 复用）与实测渲染参数
+
+- `MapAidlService` 的同一个 `IBinder` 直接按 Descriptor 分发 `com.baidu.naviauto.imaplbs.ICoDriveMapAidlApi`（tx 1..23），无需再次 `bindService`。
+- **实测验证的视角与偏移坐标系**：
+  - `ViewMode`：`NORTHUP = 0`、`BIRDVIEW = 1`（**3D 车头朝上，默认首选**）、`HEADUP = 2`（2D 车头朝上）、`NORTHUP3D = 3`。
+  - `coDriveSetMapOffset(surfaceTag, x, y, smooth)`：**`x > 0` 车标向右移、`y < 0` 车标向下移**。实测推荐默认：
+    - 仪表 `cluster`（中间偏下）：`offsetX = 0.0`、`offsetY = -h * 0.22`
+    - 桌面卡片 `widget`（右下角）：`offsetX = +w * 0.22`、`offsetY = -h * 0.18`
+- **冷启动时序坑**：`yx/c.java` 的 `setMapLevel` 和 `o(viewMode)` 在 `onMapLoaded` 完成前会**静默吞掉指令并直接返回 `true`**，必须等地图加载完成后套用（或延迟补发）。
+- **动态缩放差异**：`drawHUDMap`（`jy/d.java:463`）底层原生调用了 `bMAMapViewController.setMapAutoLevelStatus(true)`；而 `drawCoDriveMap`（`yx/c.java`）未调用。M2/M3 可通过 LSPosed 在 `yx/c.java` 的 `onMapLoaded()` 补调 `setMapAutoLevelStatus(true)`，实现**双 `drawCoDriveMap` 原生车速/路况/路口动态缩放**（并支持模块配置切换「自动动态缩放 / 跟随主屏缩放 / 独立固定」）。
+- **底部水印（“百度地图 V21”）**：`CoDriveMapDef.Element` 40+ 图层开关中无隐藏水印 API。水印为引擎固定像素绘制，在真车 `1280×480` / `1120×642` 下占比显著小于模拟器预览框；M3 可按需在容器底部裁切约 `50px` 或尝试 LSPosed 隐藏。
 
 ---
 
