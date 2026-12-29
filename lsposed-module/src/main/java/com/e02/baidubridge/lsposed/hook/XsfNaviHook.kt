@@ -133,11 +133,18 @@ object XsfNaviHook {
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!BridgeConfig.isBaiduModeInHook()) return
+                        val existing = controller
+                        if (existing != null && (existing.isConnected || existing.isStarting)) {
+                            param.result = null
+                            return
+                        }
                         val ctx = runCatching {
                             XposedHelpers.getObjectField(param.thisObject, "f") as? Context
                         }.getOrNull() ?: return
-                        controller?.destroy()
-                        controller = BaiduBridgeController(ctx.applicationContext, cl).also { it.start() }
+                        existing?.destroy()
+                        controller = BaiduBridgeController(ctx.applicationContext, cl, param.thisObject).also {
+                            it.start()
+                        }
                         param.result = null
                     }
                 },
@@ -286,8 +293,20 @@ object XsfNaviHook {
                 },
             )
 
-            // bh.y() is final, so hook on bh and filter instance type == BaiduMapProxy (g)
+            // bh.x() & bh.y() are final, so hook on bh and filter instance type == BaiduMapProxy (g)
             val bhClass = XposedHelpers.findClass("ecarx.naviservice.map.bh", cl)
+            XposedHelpers.findAndHookMethod(
+                bhClass,
+                "x",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        if (gClass.isInstance(param.thisObject)) {
+                            param.result = controller?.isConnected == true
+                        }
+                    }
+                },
+            )
             XposedHelpers.findAndHookMethod(
                 bhClass,
                 "y",
@@ -301,7 +320,7 @@ object XsfNaviHook {
                 },
             )
 
-            BridgeLogger.log("XsfHook", "HOOK OK: BaiduMapProxy (g.s/f/k/i/j/l/f(m,d)/e(m,d)/i(m,d)), ai.run(), u.run() & bh.y()")
+            BridgeLogger.log("XsfHook", "HOOK OK: BaiduMapProxy (g.s/f/k/i/j/l/f(m,d)/e(m,d)/i(m,d)), ai.run(), u.run(), bh.x() & bh.y()")
         }.onFailure {
             BridgeLogger.log("XsfHook", "HOOK FAIL: BaiduMapProxy: ${it.message}")
         }

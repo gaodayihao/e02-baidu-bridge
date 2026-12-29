@@ -142,6 +142,10 @@ class BaiduLbsClient(
         codec.buildRequest(BaiduFunctions.IS_ENGINE_INIT, clientPid),
     )
 
+    fun isInNavi(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.IS_IN_NAVI, clientPid),
+    )
+
     fun addListener(addFunction: String, data: String? = null): ApiResponse = sendRaw(
         codec.buildAddListenerRequest(addFunction, clientPid, data),
     )

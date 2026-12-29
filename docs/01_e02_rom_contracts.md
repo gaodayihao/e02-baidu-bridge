@@ -114,6 +114,12 @@
 | **`ecarx.naviservice.a.a`** | **`public static String f4362a = "com.autonavi.amapauto";`** | **M3** | `b(boolean z)` 调用 `setPresentationToDimSwitch(1, f4362a, f4362a, z)`。**百度模式下应改为承载自建 `Presentation` 的包名（如 `"ecarx.naviservice"` 或桥接宿主包名），绝不能设为无 `Presentation` 的 `"com.baidu.naviauto"`！** |
 | `ecarx.naviservice.a.a` | `NaviDashboardManager` | M2 | 向 `DimInteraction` / `INaviInteraction` 推送 TBT 转向箭头、路名、距离、ETA、车道线、限速、偏航/到达状态。 |
 
+> [!IMPORTANT]
+> **实车首测避坑（2026-12-29 已修复）**
+> 1. **`bh.x()` 与 `proxy.t()` 必须同步接管**：`cf.l(1)` 通过 `bh.x()`（内部字段 `bh.g == 2`）判断 SDK 是否已连接。必须同时 Hook `bh.x()` 与 `bh.y()`、握手成功后调用 `proxy.t()`（断开调 `proxy.u()`），并对 `g.s()` 做幂等保护（已连接/启动中直接 return），否则 `XSFNaviService` 会以 ~50 次/秒无限重调 `g.s()` 触发连接风暴。
+> 2. **导航态事件 `bz(2002) status=16` 是 TBT / 车道线显示前提**：状态机 `co` 须收到 `status=16` 后才会将 `bz(2000)` / `bz(2009)` 透传至仪表盘和桌面卡片；桥接侧需在连接时主动查 `is_in_navi`，并在收到有效 TBT/ETA 时自愈补发一次 `status=16`。
+> 3. **实车车道线 `validType` 核实**：真车实测百度 `22.2.1` 下发 `validType=1`（推荐高亮）与 `validType=2`（非推荐暗色），如 `[1:2/4:2]->9,[1:2]->0,[1:2/3:1]->33`。
+
 ---
 
 ## 5. 语音助手与桌面卡片数据通路

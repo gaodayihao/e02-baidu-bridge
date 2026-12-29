@@ -49,8 +49,9 @@
 
 ## M2 任务清单
 
-- [ ] 实车安装 Magisk Zygisk + LSPosed（API 28 兼容版：Magisk 25 内置 Zygisk + 官方 `LSPosed-v1.9.2-7024-zygisk-release.zip`）
-- [ ] 验证调用权限策略（见下方待验证项 #1；`BaiduHook` 已内置 `LbsPackageValidator` 放行与 `yx.c$d.onMapLoaded()` 动态缩放 `setMapAutoLevelStatus(true)`）
+- [x] 实车安装 Magisk Zygisk + LSPosed（API 28 兼容版：Magisk 25 内置 Zygisk + 官方 `LSPosed-v1.9.2-7024-zygisk-release.zip`；2026-12-29 实车已成功加载并运行）
+- [x] 验证调用权限策略（见下方待验证项 #1；2026-12-29 实车确认 `BaiduHook` 放行 `LbsPackageValidator` 后 `XSFNaviService` 成功握手百度 `22.2.1` 并收到真实 TBT/ETA/车道线/限速）
+- [x] 修复首测两处阻塞并补齐构建标识：`bh.x()` + `proxy.t()` + `g.s()` 幂等修复重连风暴；`is_in_navi` + TBT/ETA 自动补发 `bz(2002) status=16`；主界面与日志注入 Git 短 Hash + 编译时间（`v0.2.0 (221570f · 12-29 20:19)`，待次日实车复测）
 - [x] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换状态写入与 `su` 互斥启停脚本（`pm disable-user --user 0` / `pm enable` / `ForeGroundBroadcastExposeService` 冷启动 / `am force-stop ecarx.naviservice`），已补齐 `ACCESS_SUPERUSER` 权限声明并在雷电模拟器预览 UI（待实车确认是否需额外显式写入 `DefaultSettingAPI` / `naviservice_defaultmap_key`）
 - [x] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `k.java` / `j.java` 事件 `2104` / `BaiduMapProxy` / `bh.y()`）
 - [x] 补齐语音与卡片全核心通路：`searchByKeyword`、`routePlanOrNavi`（透传 `uid`/`address`）、`stopNavi`/`openMap`、**导航中「添加途经点」**（`ai.run()` → `add_via_point`）、**「回家 / 去公司」双通路**（`g.i(NaviBaseModel, d)` → `get_hcinfo` 校验 + `u.run()` 拦截 `NaviSpecialPoi` 及 `g.i()`/`g.j()` → `start_navi_to_homeorcompany`）
@@ -86,9 +87,8 @@
 
 ## 待实车验证项（Open Questions）
 
-1. **`XSFNaviService`（`ecarx.naviservice`）是否以系统签名放行 `LbsPackageValidator`？**
-   - 已知 `XSFNaviService` Manifest 未声明 `android.uid.system`（属 `priv-app`）。
-   - 方案备选：若其签名非 ROM `android` 平台签名，直接在 LSPosed 模块中勾选 `com.baidu.naviauto` Hook `LbsPackageValidator.checkSignature(int)` 放行指定 UID（或走独立 UID 1000 守护进程中转）。
+1. ~~**`XSFNaviService`（`ecarx.naviservice`）是否以系统签名放行 `LbsPackageValidator`？**~~ **（已实车验证通过 ✅）**
+   - 已知 `XSFNaviService` Manifest 未声明 `android.uid.system`（属 `priv-app`）；2026-12-29 实车通过 LSPosed 在 `com.baidu.naviauto` 中 Hook `LbsPackageValidator.checkSignature(int/String)` 放行后，已成功完成 AES 握手并收到实时导航遥测。
 2. ~~**小咖语音云端 NLU 是否支持“用百度导航到 XX”？**~~ **（已实车验证通过 ✅）**
    - 2026-12-28 实车测试百度 `20.1.7`：喊“百度地图导航到 xxx”未在云端被拦截，已成功穿透至 `XSFNaviService` 的 `BaiduMapProxy`（因 `20.1.7` 同样移除老版 `NaviautoAPIService` 而在 `searchByKeyword` 阶段报“SDK 错误”）；喊“回家”也已正确路由至 `MapVendor=1`（报“未设置家”而非高德的家）。
 3. **百度 `22.2.1` 在 E02 上是否开箱即走 12 声道？**

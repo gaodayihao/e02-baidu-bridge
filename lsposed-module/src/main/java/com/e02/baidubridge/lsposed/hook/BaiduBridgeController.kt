@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
 class BaiduBridgeController(
     private val context: Context,
     private val classLoader: ClassLoader,
+    private val proxyRef: Any,
 ) {
     private val codec = BaiduProtocolCodec()
     private val lbsClient = BaiduLbsClient(context, codec)
@@ -40,6 +41,13 @@ class BaiduBridgeController(
     private var lastTurnLogAtMs: Long = 0L
     private var lastRemainLogAtMs: Long = 0L
     private var lastSpeedLimitLog: Int = Int.MIN_VALUE
+
+    @Volatile
+    var isStarting: Boolean = false
+        private set
+
+    @Volatile
+    private var isNavigating: Boolean = false
 
     private data class PendingSearch(
         val proxy: Any,
@@ -59,17 +67,27 @@ class BaiduBridgeController(
     )
 
     fun start() {
+        isStarting = true
         lbsClient.setCallback(object : BaiduLbsClient.Callback {
             override fun onConnected(workKeyBase64: String) {
+                isStarting = false
                 BridgeLogger.log("Bridge", "LBS connected inside XSFNaviService (keyLen=${workKeyBase64.length})")
-                ipcExecutor.execute {
+                // Mark original MapBaseProxy state as connected (bh.g = 2) and wake waiting threads.
+                runCatching { XposedHelpers.callMethod(proxyRef, "t") }
+                    .onFailure { BridgeLogger.log("Bridge", "proxy.t() failed: ${it.message}") }
+                runIpcSafely("onConnected") {
                     subscribeCoreListeners()
                     postMapStatus(STATUS_CONNECTED)
+                    syncInitialNaviStatus()
                 }
             }
 
             override fun onDisconnected() {
+                isStarting = false
+                isNavigating = false
                 BridgeLogger.log("Bridge", "LBS disconnected inside XSFNaviService")
+                runCatching { XposedHelpers.callMethod(proxyRef, "u") }
+                    .onFailure { BridgeLogger.log("Bridge", "proxy.u() failed: ${it.message}") }
                 postMapStatus(STATUS_DISCONNECTED)
             }
 
@@ -78,22 +96,52 @@ class BaiduBridgeController(
             }
 
             override fun onError(message: String, cause: Throwable?) {
+                isStarting = false
                 BridgeLogger.log("Bridge", "LBS error: $message (${cause?.message})")
             }
         })
 
-        ipcExecutor.execute {
+        runIpcSafely("coldBoot") {
             runCatching { BaiduLbsClient.startColdBootService(context) }
                 .onFailure { BridgeLogger.log("Bridge", "coldBoot FGS failed: ${it.message}") }
         }
         val bound = lbsClient.bind()
+        if (!bound) isStarting = false
         BridgeLogger.log("Bridge", "BaiduBridgeController.start() bind=$bound")
     }
 
     fun destroy() {
+        isStarting = false
+        isNavigating = false
         pendingSearches.clear()
         runCatching { lbsClient.unbind() }
         ipcExecutor.shutdownNow()
+    }
+
+    private fun runIpcSafely(label: String, block: () -> Unit) {
+        if (ipcExecutor.isShutdown) return
+        runCatching { ipcExecutor.execute(block) }
+            .onFailure { BridgeLogger.log("Bridge", "ipcExecutor[$label] skipped: ${it.message}") }
+    }
+
+    private fun syncInitialNaviStatus() {
+        runCatching {
+            val resp = lbsClient.isInNavi()
+            val raw = resp.result?.trim()?.removeSurrounding("\"")
+            BridgeLogger.log("Bridge", "[INIT] is_in_navi err=${resp.errorCode} result='$raw'")
+            if (resp.errorCode == 0 && raw.equals("true", ignoreCase = true)) {
+                markNavigating(true, "is_in_navi")
+            }
+        }.onFailure {
+            BridgeLogger.log("Bridge", "is_in_navi check failed: ${it.message}")
+        }
+    }
+
+    private fun markNavigating(active: Boolean, source: String) {
+        if (active == isNavigating) return
+        isNavigating = active
+        BridgeLogger.log("Bridge", "[NAVI_STATE] navigating=$active source=$source")
+        postMapStatus(if (active) STATUS_NAVI_START else STATUS_NAVI_STOP)
     }
 
     private fun subscribeCoreListeners() {
@@ -404,6 +452,9 @@ class BaiduBridgeController(
         val list: List<TurnInfo> = runCatching { codec.parseTurnInfoList(resultJson) }.getOrNull() ?: return
         val first = list.firstOrNull() ?: return
         runCatching {
+            if (!isNavigating) {
+                markNavigating(true, "turn_info")
+            }
             val guide = getOrCreateGuideInfo() ?: return
             val turnId = E02NavMapper.mapTurnKindToE02TurnId(first.turnKind, first.isStraight)
             XposedHelpers.callMethod(guide, "setTurnId", turnId)
@@ -427,6 +478,9 @@ class BaiduBridgeController(
     private fun handleRemainInfo(resultJson: String?) {
         val remain: RemainInfo = runCatching { codec.parseRemainInfo(resultJson) }.getOrNull() ?: return
         runCatching {
+            if (!isNavigating) {
+                markNavigating(true, "remain_info")
+            }
             val guide = getOrCreateGuideInfo() ?: return
             XposedHelpers.callMethod(guide, "setRemainDistance", remain.remainDistance)
             XposedHelpers.callMethod(guide, "setRemainTime", remain.remainTime)
@@ -502,12 +556,12 @@ class BaiduBridgeController(
     }
 
     private fun handleNaviStatus(resultJson: String?) {
-        val state = resultJson?.trim()?.removeSurrounding("\"")?.toIntOrNull() ?: return
-        BridgeLogger.log("Bridge", "[NAVI_STATUS] raw=$state")
-        // Baidu: 1 = navigating (starts HEV green leaf via XSFNaviService), 0 = stopped
-        when (state) {
-            1 -> postMapStatus(STATUS_NAVI_START)
-            0 -> postMapStatus(STATUS_NAVI_STOP)
+        BridgeLogger.log("Bridge", "[NAVI_STATUS] raw='$resultJson'")
+        val normalized = resultJson?.trim()?.removeSurrounding("\"")?.lowercase() ?: return
+        // Baidu: 1/"true" = navigating (starts HEV green leaf via XSFNaviService), 0/"false" = stopped
+        when (normalized) {
+            "1", "true" -> markNavigating(true, "navi_status")
+            "0", "false" -> markNavigating(false, "navi_status")
         }
     }
 
