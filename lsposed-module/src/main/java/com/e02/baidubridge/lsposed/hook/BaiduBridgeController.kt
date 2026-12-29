@@ -399,6 +399,27 @@ class BaiduBridgeController(
         }
     }
 
+    fun openDestinationSearch() {
+        runIpcSafely("openDestinationSearch") {
+            runCatching {
+                val resp = lbsClient.openSearchPage("")
+                BridgeLogger.log(
+                    "Bridge",
+                    "[E02->BAIDU] openSearchPage err=${resp.errorCode} msg=${resp.errorMessage}",
+                )
+                if (resp.errorCode != 0) {
+                    val fallback = lbsClient.openMap()
+                    BridgeLogger.log(
+                        "Bridge",
+                        "[E02->BAIDU] openSearchPage fallback openMap err=${fallback.errorCode}",
+                    )
+                }
+            }.onFailure {
+                BridgeLogger.log("Bridge", "openDestinationSearch failed: ${it.message}")
+            }
+        }
+    }
+
     fun handleCancelNavi(proxy: Any, requestModel: Any, observer: Any) {
         runIpcSafely("handleCancelNavi") {
             if (!lbsClient.isConnected) {

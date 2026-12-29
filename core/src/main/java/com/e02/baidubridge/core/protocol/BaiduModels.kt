@@ -36,6 +36,7 @@ object BaiduFunctions {
 
     // Search
     const val REQUEST_KEYWORD_SEARCH = "request_keyword_search"
+    const val OPEN_SEARCH_PAGE = "open_search_page"
 
     // TTS
     const val SET_TTSOPEN = "set_ttsopen"

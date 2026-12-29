@@ -182,6 +182,10 @@ class BaiduLbsClient(
         codec.buildRequest(BaiduFunctions.OPEN_MAP, clientPid),
     )
 
+    fun openSearchPage(keyword: String = ""): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.OPEN_SEARCH_PAGE, clientPid, data = keyword),
+    )
+
     /**
      * Start navigation to home (type=0) or company (type=1).
      */

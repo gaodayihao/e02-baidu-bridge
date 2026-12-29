@@ -368,7 +368,18 @@ object XsfNaviHook {
                     }
                 },
             )
-            for (noopMethod in listOf("c", "n", "q", "r")) {
+            XposedHelpers.findAndHookMethod(
+                gClass,
+                "n",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!BridgeConfig.isBaiduModeInHook()) return
+                        controller?.openDestinationSearch()
+                        param.result = null
+                    }
+                },
+            )
+            for (noopMethod in listOf("c", "q", "r")) {
                 XposedHelpers.findAndHookMethod(
                     gClass,
                     noopMethod,
