@@ -54,7 +54,8 @@
 - [ ] 在 `lsposed-module/` 实现**单地图互斥切换 UI（方案 A）**：切换时同步设置系统默认地图（`DefaultSettingAPI.setDefaultApp("map", "baidumap" / "amap")` + 同步 `naviservice_defaultmap_key`）并写入模块状态；切到百度时经 `su` 执行 `pm disable-user --user 0 com.autonavi.amapauto` + `am force-stop com.autonavi.amapauto` → `pm enable com.baidu.naviauto` + 拉起 `ForeGroundBroadcastExposeService` → `am force-stop ecarx.naviservice` 自动触发 `NaviServiceUi` 刷新卡片（切回高德完全对称逆向执行）
 - [ ] Hook `XSFNaviService` 默认地图与路由（`cf.c()` / `cf.c(int)` / `cf.f()` / `cf.j(int)` / `k.java` / `j.java` 事件 `2104` / `bh.a` / `bh.b`）
 - [ ] 基于百度 `22.2.1` 枚举重新编写 `turnKind (int) -> E02 TurnId` 和 `LaneItem -> E02 LaneId` 映射器 + JVM 单元测试（参照原厂 `b.java` 目标值表）
-- [ ] 实车验证：直接喊“导航到 XX”、取消导航、仪表与桌面卡片 TBT 箭头/路名/ETA/车道线
+- [ ] **接入 HEV 绿叶与限速必接的 4 项遥测信号**（保障 VCU 智能能耗管理与高德 7.5 等价生效）：`OnNaviStatusChangeListener` → `notifyTurnByTurnStarted/notifyNavigationStatus(1)/Stopped`、`RemainInfo.remainDistance` → `updateDistanceToDestination`、`RemainInfo.remainTime` → `updateETA`、`OnSpeedLimitChangeListener` → `setSpeedLimitingInfo`（附加高速出入口/服务区）
+- [ ] 实车验证：直接喊“导航到 XX”、取消导航、未开飞屏仪表与桌面卡片 TBT/限速 `60`、**HEV 导航绿色叶子**
 - [ ] 实车验证：百度 `22.2.1` 导航播报是否正常走车机 12 声道
 
 ---
@@ -63,7 +64,7 @@
 
 - [ ] 接通桌面卡片实时底图（`1120×642`，确认对应 ICON 桌面小卡片尺寸；实现时动态读取 `WidgetSurfaceModel` 宽高以兼容大卡片）：Hook `MapSurfaceManager`（`ecarx.naviservice.widget.a.b`）放行 `mapVendor=1`、注意 `(642, 1120)` 高宽顺序、首帧后发事件 **`3105`**（`showSurfaceView=true`），画面喂给 `drawCoDriveMap` 并调用 **`coDriveSetMapOffset(x, y)`** 将车标偏移至右下方安全区（约 75% 宽、65% 高）；如需还原左下角路口放大图红框，可选叠加小 `SurfaceView` 喂给 `drawHUDEnlarge`
 - [ ] 实现并验证实车**冷启动**：开机后台自动拉起 `ForeGroundBroadcastExposeService` + 绑定 `LBSApiService`，订阅 `isEngineInit == true` 后直接触发卡片 `drawCoDriveMap` 渲染（无需手动打开百度地图即可卡片出图 + 直接语音导航）
-- [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`，底层铺满 `SurfaceView` 喂给 **`drawCoDriveMap`**（可选 `drawHUDMap`），侧边叠加小 `SurfaceView` 喂给 **`drawHUDEnlarge`** 显示百度官方路口放大图，顶部/右上叠加自绘 Android 车道线控件（监听 `LaneInfoParam`，自由宽度避免 7 车道截断），**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**
+- [ ] 接通仪表盘全屏底图（`1280×480`）：在桥接侧监听副屏 `Display` 自建 `1280×480` `Presentation`，底层铺满 `SurfaceView` 喂给 **`drawCoDriveMap`**（可选 `drawHUDMap`），侧边叠加小 `SurfaceView` 喂给 **`drawHUDEnlarge`** 显示百度官方路口放大图，顶部/右上叠加自绘 Android 车道线控件（监听 `LaneInfoParam`，自由宽度避免 7 车道截断），**并将 `NaviDashboardManager.f4362a` 设为承载该 `Presentation` 的包名（而非 `"com.baidu.naviauto"`）**；**飞屏开关仅对接方向盘中间键事件 `1222`（`NaviDashboardManager.f(int)`），开（`i == 2`）才渲染、关（`i != 2`）即暂停/释放，不做三指飞屏**
 - [ ] 验证冷启动、前后台切换、熄火休眠唤醒、切回高德兜底时的 Surface 与 Presentation 生命周期
 - [ ] 调优仪表/卡片缩放等级（`mapLevel`）、DPI（`customDpi`）、车标偏移（`offsetX`/`offsetY`）、帧率及元素显隐，避免与原厂仪表 UI 重叠
 

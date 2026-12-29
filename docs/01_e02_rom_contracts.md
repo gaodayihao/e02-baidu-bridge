@@ -158,6 +158,23 @@
   2. **左侧红框（路口放大图）**：独立小 `SurfaceView` 放置在 **`x ≈ 150~450`、`y ≈ 105~345`**（约 `300 × 240`），喂给百度 **`drawHUDEnlarge`** 自动绘制官方路口放大图；
   3. **右上红框（车道线）**：独立 Android 车道条控件放置在原厂 TBT 卡片正上方（**`x ≈ 830~1125`、`y ≈ 58~140`**），监听百度 `LaneInfoParam` 绘制，车道数 ≥ 7 时自动等比缩小图标，彻底避免截断。
 
+### 5.3 未开飞屏仪表 TBT、HEV 绿叶与飞屏触发方式
+
+![未开飞屏仪表 TBT 与 HEV 绿叶实拍参考](assets/cluster_tbt_hev_ref.jpg)
+
+- **未开飞屏时的 TBT 与居中限速（`60`）**：
+  - 右上角 TBT 卡片与居中限速标牌均由 `NaviDashboardManager` 的 `updateNavigationInfo()` 与 `setSpeedLimitingInfo()` 驱动，**与飞屏完全独立**；M2 接通后不开飞屏也能原生显示。
+- **HEV 模式绿色叶子（智能能耗管理 / 省油策略）**：
+  - **已静态证实不绑定高德**：实车正在使用的民间高德 7.5（基于公版 `7.5.0.600082`）不含任何 `libGEhp*.so`，且 `XSFNaviService` 全包对 `com.ecarx.xui.adaptapi` 的调用仅限厂商无关的 `INaviInteraction` 与 `ISpeed`。
+  - **M2 必接 4 项核心字段**（保证 VCU 接收的数据与高德 7.5 完全等价，策略正常生效）：
+    1. `OnNaviStatusChangeListener` → `notifyTurnByTurnStarted()` / `notifyNavigationStatus(1)` / `notifyTurnByTurnStopped()`；
+    2. `RemainInfo.remainDistance` → `updateDistanceToDestination()`；
+    3. `RemainInfo.remainTime` → `updateETA()`；
+    4. `OnSpeedLimitChangeListener` → `setSpeedLimitingInfo()`（附加 `OnHighWaySubscribeInfoChangeListener` → 高速出入口/服务区）。
+- **飞屏触发策略（精简决策）**：
+  - **放弃三指左/右滑飞屏**（不 Hook `XCGestureService`，减少耦合）；
+  - **仅保留方向盘上一首/下一首中间键**：原生走 DIM 回调事件 **`1222`**（`NaviDashboardManager.f(int)`），按开（`i == 2`）时按需启动 `drawCoDriveMap("cluster", ...)`，按关（`i != 2`）时立刻暂停/释放渲染，节省 E02 算力。
+
 ---
 
 ## 6. TurnId / LaneId 映射注意事项（已更正）
