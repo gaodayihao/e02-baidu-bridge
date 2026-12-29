@@ -46,14 +46,14 @@ flowchart TB
     end
 
     VR -->|OpenAPI| NS
-    LAUNCHER <-->|事件总线 5001~5010 / 3105<br/>+ Widget Surface| NS
+    LAUNCHER <-->|"事件总线 5001~5010 / 3105<br/>+ Widget Surface"| NS
     NS <--> GLUE
     GLUE <--> CORE
-    CORE <-->|AES/GCM/NoPadding| LBS
-    CORE <-->|drawCoDriveMap / drawHUDEnlarge<br/>(可选 drawHUDMap；禁用空壳 drawMutiScreenMap)| AIDL
+    CORE <-->|"AES/GCM/NoPadding"| LBS
+    CORE <-->|"drawCoDriveMap / drawHUDEnlarge<br/>(可选 drawHUDMap；禁用空壳 drawMutiScreenMap)"| AIDL
     NS -->|DimInteraction TBT| DIM
-    GLUE -.->|自建 Presentation 1280×480<br/>f4362a = 桥接包名| DIM
-    AIDL -.->|1120×642 卡片底图 Surface| LAUNCHER
+    GLUE -.->|"自建 Presentation 1280×480<br/>f4362a = 桥接包名"| DIM
+    AIDL -.->|"1120×642 卡片底图 Surface"| LAUNCHER
 ```
 
 ---
