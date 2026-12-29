@@ -73,6 +73,15 @@
 - [ ] 调优仪表/卡片缩放等级（`mapLevel`）、DPI（`customDpi`）、车标偏移（`offsetX`/`offsetY`）、帧率及元素显隐，避免与原厂仪表 UI 重叠
   - **已拍板默认偏好**：双 **`drawCoDriveMap`** + **3D 车头朝上（`BIRDVIEW = 1`）** + **仪表中间偏下 `(0, -0.22*h)` / 卡片右下 `(+0.22*w, -0.18*h)`** + **动态缩放可配置（默认开启：M2/M3 经 LSPosed 在 `yx/c.java` `onMapLoaded` 补调 `setMapAutoLevelStatus(true)`；并提供「自动动态缩放 / 跟随主屏缩放 / 独立固定」开关）** + 底部 Logo 水印按需容器底部裁切约 `50px`
 
+### E02（MT6771）性能与减负硬性要求
+
+1. **绝不三屏并发**：切进百度主屏或其它全屏 App 时，桌面卡片不可见必须触发 `pauseCoDriveMap` / `destroyCoDriveMap` 停止渲染，确保同时最多 2 屏并发。
+2. **仪表飞屏严格按需启停**：仅方向盘中间键 `1222` 按开时启动 `drawCoDriveMap("cluster")`，按关或退出导航立即暂停/销毁释放（不开飞屏 0 开销）。
+3. **主动限帧**：`CoDriveMapConfig` 导航态限帧 `15~20fps`、巡航态 `10fps`。
+4. **极简兜底模式**：若实车双 `drawCoDriveMap` 仍吃紧，支持仪表一键切换至更轻量的 `drawHUDMap` 模式。
+
+> 注：副屏 3D 建筑与 POI 图层（`CoDriveMapDef.Element`）暂不默认关闭，待 M3 实车看视觉与帧率效果后再决定是否按需精简。
+
 ---
 
 ## 待实车验证项（Open Questions）
