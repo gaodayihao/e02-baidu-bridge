@@ -60,7 +60,7 @@
 - [ ] 实车验证：直接喊“导航到 XX”（含导航中选添加途经点/更换目的地）、“回家/去公司”、取消导航、卡片点击回家/去公司、未开飞屏仪表与桌面卡片 TBT/限速 `60`、**HEV 导航绿色叶子**
 - [ ] **补齐长尾语音与卡片控制指令**（M2 已接核心搜地址/周边搜/算路/添加途经点/回家去公司/打开地图/取消导航，后续按需在 `XsfNaviHook` 补挂钩）：桌面卡片「静音 / 取消静音」按钮、语音「沿途搜」、「切换路线 / 避开拥堵」、「放大 / 缩小地图」
 - [ ] **实车校正冷门转向箭头与车道线编码**：实车跑一圈对照 logcat，核对 `E02NavMapper` 中百度 `22.2.1` 个别复杂转向（如环岛、左右合流、调头）与车道组合的 `turnKind` / `LaneDirection` 映射
-- [ ] **实车验证导航 TTS 混音通道**：确认百度 `22.2.1` 播报是否自动走车机 12 声道（压低音乐音量混音而非抢占媒体焦点）
+- [x] **实车验证导航 TTS 混音通道**：2026-12-29 实车验证百度 `22.2.1` 开箱即走 12 声道，可直接用方向盘调节导航音量（无需额外音频路由 Hook）
 
 ---
 
@@ -91,8 +91,8 @@
    - 已知 `XSFNaviService` Manifest 未声明 `android.uid.system`（属 `priv-app`）；2026-12-29 实车通过 LSPosed 在 `com.baidu.naviauto` 中 Hook `LbsPackageValidator.checkSignature(int/String)` 放行后，已成功完成 AES 握手并收到实时导航遥测。
 2. ~~**小咖语音云端 NLU 是否支持“用百度导航到 XX”？**~~ **（已实车验证通过 ✅）**
    - 2026-12-28 实车测试百度 `20.1.7`：喊“百度地图导航到 xxx”未在云端被拦截，已成功穿透至 `XSFNaviService` 的 `BaiduMapProxy`（因 `20.1.7` 同样移除老版 `NaviautoAPIService` 而在 `searchByKeyword` 阶段报“SDK 错误”）；喊“回家”也已正确路由至 `MapVendor=1`（报“未设置家”而非高德的家）。
-3. **百度 `22.2.1` 在 E02 上是否开箱即走 12 声道？**
-   - `BAAudioDelegate` 支持配置 `AudioAttributes` 且异常回退为 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (12)`；需实车确认默认状态及与音乐/蓝牙电话混音效果。
+3. ~~**百度 `22.2.1` 在 E02 上是否开箱即走 12 声道？**~~ **（已实车验证通过 ✅）**
+   - `BAAudioDelegate` 支持配置 `AudioAttributes` 且异常回退为 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (12)`；2026-12-29 实车确认 12 声道开箱通过，方向盘可直接调节导航音量。
 4. **多屏离屏渲染并发与性能（双 `drawCoDriveMap` + `drawHUDEnlarge`）**
    - M1 在模拟器上重点验证两个独立 `surfaceTag` 的 `drawCoDriveMap`（`1280×480` + `1120×642`）及 `drawHUDEnlarge` 同时挂载时的渲染稳定性；若实车性能吃紧，可下调 `fpsNavi` / `fpsHome` 或将卡片/仪表切换为按需启停。
 5. **巡航态（非导航）下仪表 DIM 固件是否放行方向盘飞屏按键？**
