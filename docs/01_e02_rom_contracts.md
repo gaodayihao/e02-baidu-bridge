@@ -173,7 +173,9 @@
     4. `OnSpeedLimitChangeListener` → `setSpeedLimitingInfo()`（附加 `OnHighWaySubscribeInfoChangeListener` → 高速出入口/服务区）。
 - **飞屏触发策略（精简决策）**：
   - **放弃三指左/右滑飞屏**（不 Hook `XCGestureService`，减少耦合）；
-  - **仅保留方向盘上一首/下一首中间键**：原生走 DIM 回调事件 **`1222`**（`NaviDashboardManager.f(int)`），按开（`i == 2`）时按需启动 `drawCoDriveMap("cluster", ...)`，按关（`i != 2`）时立刻暂停/释放渲染，节省 E02 算力。
+  - **仅保留方向盘上一首/下一首中间键**：原生走 DIM 回调事件 **`1222`**（`NaviDashboardManager.f(int)`），按开（`i == 2`）时按需启动 `drawCoDriveMap("cluster", ...)`，按关（`i != 2`）时立刻暂停/释放渲染，节省 E02 算力；
+  - **导航生命周期联动（默认模式）**：进入导航时置 `V2DIM State = 1`（`co.b(1)`，允许按键开飞屏）；退出导航时自动调用 `setPresentationToDimSwitch(1, f4362a, f4362a, false)` 关闭仪表飞屏并暂停/释放 `drawCoDriveMap("cluster", ...)`；
+  - **可选“允许巡航时飞屏”开关**：利用百度 `drawCoDriveMap` 巡航态渲染与 `fpsHome = 10`，在巡航态也保持 `V2DIM State = 1`（需 M3 实车确认 DIM 固件在非导航态是否允许响应方向盘按键切入全屏地图）。
 
 ---
 
