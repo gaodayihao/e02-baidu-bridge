@@ -264,6 +264,7 @@ class MainActivity : Activity() {
             "静音" to { setTtsOpen(false) },
             "取消静音" to { setTtsOpen(true) },
             "回后台" to { backToBackground() },
+            "Legacy Bridge 联调" to { startActivity(android.content.Intent(this, LegacyBridgeTestActivity::class.java)) },
         ))
 
         // Row 2: Offscreen Surface controls

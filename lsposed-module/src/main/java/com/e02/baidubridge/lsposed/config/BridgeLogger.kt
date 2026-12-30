@@ -3,7 +3,7 @@ package com.e02.baidubridge.lsposed.config
 import android.util.Log
 import de.robv.android.xposed.XposedBridge
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -24,11 +24,19 @@ object BridgeLogger {
     private val lock = Any()
     private val lineTimeFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     private val fileTimeFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+    private val hasXposedBridge: Boolean by lazy {
+        runCatching {
+            Class.forName("de.robv.android.xposed.XposedBridge")
+            true
+        }.getOrDefault(false)
+    }
 
     fun log(scope: String, message: String) {
         val tagged = "[$scope] $message"
         runCatching { Log.i(TAG, tagged) }
-        runCatching { XposedBridge.log("$TAG $tagged") }
+        if (hasXposedBridge) {
+            runCatching { XposedBridge.log("$TAG $tagged") }
+        }
 
         val line = synchronized(lock) {
             val ts = lineTimeFormat.format(Date())
@@ -41,15 +49,23 @@ object BridgeLogger {
         synchronized(lock) {
             runCatching {
                 val file = File(LOG_FILE_PATH)
-                if (file.exists() && file.length() > MAX_LOG_BYTES) {
-                    val bytes = file.readBytes()
-                    val start = (bytes.size - KEEP_BYTES).coerceAtLeast(0)
-                    FileOutputStream(file, false).use { out ->
-                        out.write(bytes, start, bytes.size - start)
+                RandomAccessFile(file, "rw").use { raf ->
+                    raf.channel.use { channel ->
+                        channel.lock().use {
+                            val len = raf.length()
+                            if (len > MAX_LOG_BYTES) {
+                                val start = (len - KEEP_BYTES).coerceAtLeast(0L)
+                                val keep = ByteArray((len - start).toInt())
+                                raf.seek(start)
+                                raf.readFully(keep)
+                                raf.seek(0L)
+                                raf.setLength(0L)
+                                raf.write(keep)
+                            }
+                            raf.seek(raf.length())
+                            raf.write(line.toByteArray(Charsets.UTF_8))
+                        }
                     }
-                }
-                FileOutputStream(file, true).use { out ->
-                    out.write(line.toByteArray(Charsets.UTF_8))
                 }
             }
         }

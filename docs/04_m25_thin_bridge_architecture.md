@@ -80,7 +80,7 @@ flowchart TD
 | 底座 | 目标类与方法 | 职责与硬性约束 |
 | --- | --- | --- |
 | **底座 1：默认地图锁百度** | `DefaultMapMonitor` (`j/k`)、`MapManager` (`cf`) | 保留现有逻辑，当 `active_map == "baidu"` 时锁定 `vendor = 1`。 |
-| **底座 2a：唯一连接重定向** | `com.baidu.naviauto.sdk.core.impl.a.a()`（无参） | 替换目标 `ComponentName`：将原厂 `com.baidu.naviauto / com.baidu.naviauto.service.NaviautoAPIService`（`CmdConstants.SERVICE_CLS:93`，**注意是 `.service.` 而非 `.api.`！**）改为 `com.e02.baidubridge.lsposed / com.e02.baidubridge.lsposed.service.LegacyBaiduBridgeService`，随后调用 `this.e.bindService(intent, this.n, 1)`（`BIND_AUTO_CREATE`）。**严禁在 Android 9 后台调用 `startService()`**（会抛 `IllegalStateException`）。避免全局 Hook `ContextWrapper.bindService`。无需 Hook `g.s()`。 |
+| **底座 2a：唯一连接重定向** | `com.baidu.naviauto.sdk.core.impl.a.a()`（无参） | 替换目标 `ComponentName`：将原厂 `com.baidu.naviauto / com.baidu.naviauto.service.NaviautoAPIService`（`CmdConstants.SERVICE_CLS:93`，**注意是 `.service.` 而非 `.api.`！**）改为 `com.e02.baidubridge.lsposed / com.e02.baidubridge.lsposed.service.LegacyBaiduBridgeService`，随后调用 `this.e.bindService(intent, this.n, 1)`（`BIND_AUTO_CREATE`）。**同时在 `a.a()` 内开启断线自愈 `setIsAlive(true)`（`this.d = true`）**：因划掉模块 UI 会连带杀掉 `:bridge` 进程，原厂 `a.java:107-122` 的 `binderDied()` 仅在 `this.d == true` 时才会延迟 2s 发 `msg=260` 重连（`bh.v()` 本身不重连，且默认 `d=false`）；实查 `a.java:118-128` 与 `bh.v()` 无冲突、重连成功自动经 `bx.onServiceConnected` 调 `bh.t()` 恢复状态。切回高德或卸载模块时由用户/模式控制不启用该 Hook，无风暴风险。**严禁在 Android 9 后台调用 `startService()`**（会抛 `IllegalStateException`）。避免全局 Hook `ContextWrapper.bindService`。无需 Hook `g.s()`。 |
 | **底座 2b：导回 5 条 `bdmapauto://` 绕路指令（必做！）** | `com.baidu.naviauto.sdk.core.impl.a.sendNotification(String cmd, String params)` | 原厂 `a.java`（`L460-L490`, `L504-L508`, `L627-L630`）对以下 **4 条命令**直接调用 `a.b("bdmapauto://...")` 后 `return "{}"`，**完全不走 AIDL**！必须拦截并在 `this.f != null` 时用 `a.a(cmd, reqId, params)` 封包直调对应 Stub 方法后返回 `"{}"`：<br>1. `cmd_enterMap` → `this.f.enterMap(packed)`<br>2. `cmd_naviRouteHc` → `this.f.naviRouteHc(packed)`<br>3. `cmd_routePlanByDest` → `this.f.routePlanByDest(packed)`<br>4. `cmd_stopNavi` → `this.f.stopNavigation(packed)` |
 | | `com.baidu.naviauto.sdk.core.impl.a.b(String uri)` | 原厂 `sendRequest()`（`a.java:862-880`）对空关键词 `CMD_SEARCH_KEYWORD`（桌面卡片搜索框 `g.n()`）会调用 `b("bdmapauto://map/search_keyword")` 并跳过 AIDL！必须拦截 `uri.startsWith("bdmapauto://map/search_keyword")` → 封包空关键词调 `this.f.searchKeyword(packedEmptyJson)` 并阻断 `startActivity`。（注：`ar.java:29` 离线地图 `bdmapauto://map/open_offline_data` 按需放行或转 `open_map`。） |
 | **底座 2c：薄遥测转发 + 停用老 `hudsdk`** | `ecarx.naviservice.map.baidu.b.a(String topic, String msg)` | 开头仅拦截 3 个无损主题并直发 `bz` 后返回，其余标准主题原封放行给原厂 `b.java`：<br>- `e02_bridge_tbt` → `bz(2000, MapGuideInfo)`<br>- `e02_bridge_speed` → `bz(2001, MapSpeedLimitInfo)`<br>- `e02_bridge_lane` → `bz(2009, MapLanesInfo)` |
@@ -147,6 +147,8 @@ flowchart TD
    - `getAllHistoryRoute(json)`（异步 `onMsgArrive` → 无数据时返 `"[]"`）
    - `getFavoriteList(json)`（异步 `onMsgArrive` → `List<FavItem>` 或 `"[]"`）
 
+> **`:bridge` 断线自愈（`setIsAlive(true)`）**：2026-12-30 模拟器实测发现划掉模块 UI 会连带杀掉 `:bridge` 进程，触发 `a.java:107-122` 的 `binderDied()`（以及 `bw.binderDied()` → `bh.v()`）。由于原厂 `a.this.d` 默认 `false` 且 `bh.v()` 仅广播断开而不主动重连，底座 2a 在 `a.a()` 内显式调用 `setIsAlive(true)`（`this.d = true`），让 `a.java` 内置的 `msg=260`（2000ms）自动重调 `a.a()` → `bx.onServiceConnected` → `bh.t()` 无缝恢复连接。
+
 > **引擎初始化延迟订阅与自愈（继承 2026-12-30 实测修复）**：`LBSApiService` 刚连上时百度引擎可能尚未初始化（返回 `err=10` `MAP_ENGINE_NOT_INIT`）。中间层连接后立即注册 `add_on_engine_init_status_listener`（不受引擎限制），通过 `is_engine_init` + 2s 间隔重试（上限 20 次）+ 业务命令触发自愈，确保 5 个核心监听器（turn/remain/lane/speed_limit/navi_status）100% 挂载成功。
 
 ### 6.2 搜索类（3 个，全部为异步回调！）
@@ -210,7 +212,7 @@ flowchart TD
    - **模拟器联调前提（必看）**：雷电模拟器（`emulator-5554`）直连官方未改版百度 `22.2.1` 会触发 `LbsPackageValidator` 签名校验！须提前在模拟器安装 LSPosed 启用 `BaiduHook`，**或**临时使用 platform 签名打包测试联调 APK，避免卡死在 `sign invalid for calling uid`。
    - 逐项实测握手（`authSDK("")` + 5 同步 + 3 异步）、`err=10` 引擎延迟订阅自愈、关键词/周边/沿途搜、算路、加途经点、查/去家公司、`open_search_page`、缩放 `0/1`、静音 toggle、取消导航及 3 主题推送。
 3. **Step 3：`XsfNaviHook` 瘦身切换**
-   - 移除 `BaiduBridgeController.kt` 与重型 `BaiduMapProxy` Hook；`XsfNaviHook.kt` 精简为底座 1 + 底座 2a（`a.a()` 重定向）+ 底座 2b（4 条 `sendNotification` + `a.b("bdmapauto://map/search_keyword")` 导回）+ 底座 2c（`b.a(topic, msg)` 3 主题转发 + `b.a()/b.b()/b.c()` 空拦截）。
+   - 移除 `BaiduBridgeController.kt` 与重型 `BaiduMapProxy` Hook；`XsfNaviHook.kt` 精简为底座 1 + 底座 2a（`a.a()` 重定向 + `setIsAlive(true)` 断线自愈）+ 底座 2b（4 条 `sendNotification` + `a.b("bdmapauto://map/search_keyword")` 导回）+ 底座 2c（`b.a(topic, msg)` 3 主题转发 + `b.a()/b.b()/b.c()` 空拦截）。
    - 核验 `BaiduHook.kt` `checkSignature(int)` 遍历 `getPackagesForUid(uid)`。
    - 运行 `:core:testDebugUnitTest`、`:lsposed-module:testDebugUnitTest` 与 `:lsposed-module:assembleDebug`，产出带新短 Hash 的 APK。
 4. **Step 4：实车全量验收（与 M3 衔接）**

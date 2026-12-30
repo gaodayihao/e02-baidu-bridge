@@ -23,6 +23,8 @@ object BaiduFunctions {
     const val BACK_TO_BACKGROUND = "back_to_background"
     const val ZOOM_MAP = "zoom_map"
     const val SET_DAY_NIGHT_MODE = "set_day_night_mode"
+    const val SET_ROAD_CONDITION = "set_road_condition"
+    const val SET_MAP_SHOW_MODE = "set_map_show_mode"
 
     // Route & navigation
     const val ROUTE_PLAN = "route_plan"
@@ -32,10 +34,16 @@ object BaiduFunctions {
     const val STOP_NAVI_WITHOUT_OPEN_MAP = "stop_navi_without_open_map"
     const val ADD_VIA_POINT = "add_via_point"
     const val START_NAVI_TO_HOMEORCOMPANY = "start_navi_to_homeorcompany"
+    const val UPDATE_ROUTE_PLAN_PREFERENCE = "update_route_plan_preference"
     const val GET_HCINFO = "get_hcinfo"
+    const val SET_HCINFO = "set_hcinfo"
+    const val GET_CURRENT_LOCATION = "get_current_location"
 
     // Search
     const val REQUEST_KEYWORD_SEARCH = "request_keyword_search"
+    const val REQUEST_NEAR_BY_SEARCH = "request_near_by_search"
+    const val REQUEST_ALONG_ROUTE_SEARCH = "request_along_route_search"
+    const val REQUEST_REVERSE_GEO_SEARCH = "request_reverse_geo_search"
     const val OPEN_SEARCH_PAGE = "open_search_page"
 
     // TTS
@@ -205,4 +213,71 @@ data class SpeedLimitInfo(
     val currentSpeed: Int = 0,
     val limitSpeed: Int = 0,
     val overSpeed: Boolean = false,
+)
+
+data class SelectRouteParam(
+    @SerializedName("index") val index: Int = 0,
+    @SerializedName("autoNavi") val autoNavi: Boolean = true,
+)
+
+data class HCInfoParams(
+    @SerializedName("hcType") val hcType: Int = 0,
+    @SerializedName("hcInfo") val hcInfo: BaseSearchPoi,
+)
+
+data class AntiGeoParam(
+    @SerializedName("point") val point: GeoPoint,
+    @SerializedName("netType") val netType: Int = 0,
+)
+
+data class SingleSearchResult<T>(
+    @SerializedName("taskId") val taskId: Int = 0,
+    @SerializedName("data") val data: T? = null,
+)
+
+data class AlongRouteSearchPoi(
+    val uid: String = "",
+    val districtId: Int = 0,
+    val districtName: String = "",
+    val name: String = "",
+    val address: String = "",
+    val poiTag: String = "",
+    val phoneNumber: String = "",
+    val coordType: String = "",
+    val location: GeoPoint? = null,
+    val guidePoint: GeoPoint? = null,
+    val distanceToCurPos: Int = 0,
+    val distanceToRoute: Int = 0,
+    val routeTag: String = "",
+)
+
+data class AlongRouteSearchResult(
+    val pois: List<AlongRouteSearchPoi> = emptyList(),
+    val totalCount: Int = 0,
+    val isLastPage: Boolean = true,
+)
+
+data class DistrictDetailInfo(
+    val cityId: Int = -1,
+    val cityName: String = "",
+    val provinceName: String = "",
+    val districtName: String = "",
+)
+
+data class ReverseGeocodingResult(
+    val address: String = "",
+    val street: String = "",
+    val streetNumber: String = "",
+    val buildingNearby: String = "",
+    val districtDetailInfo: DistrictDetailInfo? = null,
+    val geoPoint: GeoPoint? = null,
+)
+
+data class BaiduLocation(
+    val point: GeoPoint? = null,
+    val provider: String = "",
+    val bearing: Float = 0f,
+    val speed: Float = 0f,
+    val accuracy: Float = 0f,
+    val type: Int = 0,
 )

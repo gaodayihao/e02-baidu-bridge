@@ -107,4 +107,28 @@ object BridgeConfig {
     }
 
     fun isBaiduModeInHook(): Boolean = readInHook().isBaiduMode
+
+    /**
+     * Safe to invoke from the dedicated :bridge process.
+     * Always reads the shared world-readable conf file directly (never MODE_PRIVATE SharedPreferences
+     * or XSharedPreferences, which are invalid/stale in :bridge).
+     * Falls back to Baidu mode when running on an emulator without the conf file.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun readInBridge(context: Context): BridgeSettings {
+        runCatching {
+            val file = File(SHARED_FILE_PATH)
+            if (file.canRead()) {
+                val props = Properties()
+                file.inputStream().use { props.load(it) }
+                return BridgeSettings(
+                    activeMap = props.getProperty(KEY_ACTIVE_MAP, MAP_BAIDU),
+                    dynamicZoomMode = props.getProperty(KEY_DYNAMIC_ZOOM_MODE, ZOOM_AUTO),
+                    cruiseClusterEnabled = props.getProperty(KEY_CRUISE_CLUSTER, "false").toBoolean(),
+                    cropLogoEnabled = props.getProperty(KEY_CROP_LOGO, "true").toBoolean(),
+                )
+            }
+        }
+        return BridgeSettings(activeMap = MAP_BAIDU)
+    }
 }

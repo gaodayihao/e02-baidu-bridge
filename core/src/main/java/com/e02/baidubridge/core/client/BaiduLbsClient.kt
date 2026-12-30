@@ -10,13 +10,16 @@ import android.os.RemoteException
 import android.util.Log
 import com.baidu.naviauto.imaplbs.IEventListener
 import com.baidu.naviauto.imaplbs.IMapAutoAPIService
+import com.e02.baidubridge.core.protocol.AntiGeoParam
 import com.e02.baidubridge.core.protocol.ApiRequest
 import com.e02.baidubridge.core.protocol.ApiResponse
 import com.e02.baidubridge.core.protocol.BaiduFunctions
 import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
 import com.e02.baidubridge.core.protocol.BaseSearchPoi
+import com.e02.baidubridge.core.protocol.HCInfoParams
 import com.e02.baidubridge.core.protocol.RoutePlanParams
 import com.e02.baidubridge.core.protocol.SearchParams
+import com.e02.baidubridge.core.protocol.SelectRouteParam
 
 /**
  * Binder client for Baidu Map Auto 22.2.1 LBSApiService (IMapAutoAPIService).
@@ -27,7 +30,7 @@ class BaiduLbsClient(
     private val context: Context,
     private val codec: BaiduProtocolCodec = BaiduProtocolCodec(),
     val clientPid: String = Process.myPid().toString(),
-) {
+) : BaiduLbsGateway {
     interface Callback {
         fun onConnected(workKeyBase64: String) {}
         fun onDisconnected() {}
@@ -47,7 +50,7 @@ class BaiduLbsClient(
 
     private var callback: Callback? = null
 
-    val isConnected: Boolean
+    override val isConnected: Boolean
         get() = service != null && !workKeyBase64.isNullOrEmpty()
 
     private val eventListener = object : IEventListener.Stub() {
@@ -138,58 +141,98 @@ class BaiduLbsClient(
         return codec.decodeResponse(encryptedResp, key)
     }
 
-    fun isEngineInit(): ApiResponse = sendRaw(
+    override fun isEngineInit(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.IS_ENGINE_INIT, clientPid),
     )
 
-    fun isInNavi(): ApiResponse = sendRaw(
+    override fun isInNavi(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.IS_IN_NAVI, clientPid),
     )
 
-    fun addListener(addFunction: String, data: String? = null): ApiResponse = sendRaw(
+    override fun isInCruise(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.IS_IN_CRUISE, clientPid),
+    )
+
+    override fun addListener(addFunction: String, data: String?): ApiResponse = sendRaw(
         codec.buildAddListenerRequest(addFunction, clientPid, data),
     )
 
-    fun removeListener(removeFunction: String, addFunction: String, data: String? = null): ApiResponse = sendRaw(
+    override fun removeListener(removeFunction: String, addFunction: String, data: String?): ApiResponse = sendRaw(
         codec.buildRemoveListenerRequest(removeFunction, addFunction, clientPid, data),
     )
 
-    fun routePlan(params: RoutePlanParams): ApiResponse = sendRaw(
+    override fun routePlan(params: RoutePlanParams): ApiResponse = sendRaw(
         codec.buildRoutePlanRequest(params, clientPid),
     )
 
-    fun addViaPoint(poi: BaseSearchPoi): ApiResponse = sendRaw(
+    override fun addViaPoint(poi: BaseSearchPoi): ApiResponse = sendRaw(
         codec.buildAddViaPointRequest(poi, clientPid),
     )
 
-    fun keywordSearch(params: SearchParams): ApiResponse = sendRaw(
+    override fun keywordSearch(params: SearchParams): ApiResponse = sendRaw(
         codec.buildKeywordSearchRequest(params, clientPid),
     )
 
-    fun stopNavi(): ApiResponse = sendRaw(
+    override fun nearbySearch(params: SearchParams): ApiResponse = sendRaw(
+        codec.buildNearbySearchRequest(params, clientPid),
+    )
+
+    override fun alongRouteSearch(params: SearchParams): ApiResponse = sendRaw(
+        codec.buildAlongRouteSearchRequest(params, clientPid),
+    )
+
+    override fun reverseGeoSearch(params: AntiGeoParam): ApiResponse = sendRaw(
+        codec.buildReverseGeoSearchRequest(params, clientPid),
+    )
+
+    override fun getCurrentLocation(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.GET_CURRENT_LOCATION, clientPid),
+    )
+
+    override fun stopNavi(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.STOP_NAVI, clientPid),
     )
 
-    fun setTtsOpen(open: Boolean): ApiResponse = sendRaw(
+    override fun selectRoute(params: SelectRouteParam): ApiResponse = sendRaw(
+        codec.buildSelectRouteRequest(params, clientPid),
+    )
+
+    override fun updateRoutePlanPreference(preference: Int): ApiResponse = sendRaw(
+        codec.buildIntControlRequest(BaiduFunctions.UPDATE_ROUTE_PLAN_PREFERENCE, preference, clientPid),
+    )
+
+    override fun setTtsOpen(open: Boolean): ApiResponse = sendRaw(
         codec.buildBooleanControlRequest(BaiduFunctions.SET_TTSOPEN, open, clientPid),
     )
 
-    fun backToBackground(): ApiResponse = sendRaw(
+    override fun backToBackground(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.BACK_TO_BACKGROUND, clientPid),
     )
 
-    fun openMap(): ApiResponse = sendRaw(
+    override fun openMap(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.OPEN_MAP, clientPid),
     )
 
-    fun openSearchPage(keyword: String = ""): ApiResponse = sendRaw(
+    override fun openSearchPage(keyword: String): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.OPEN_SEARCH_PAGE, clientPid, data = keyword),
+    )
+
+    override fun zoomMap(zoomAction: Int): ApiResponse = sendRaw(
+        codec.buildIntControlRequest(BaiduFunctions.ZOOM_MAP, zoomAction, clientPid),
+    )
+
+    override fun setRoadCondition(enabled: Boolean): ApiResponse = sendRaw(
+        codec.buildBooleanControlRequest(BaiduFunctions.SET_ROAD_CONDITION, enabled, clientPid),
+    )
+
+    override fun setMapShowMode(mode: Int): ApiResponse = sendRaw(
+        codec.buildIntControlRequest(BaiduFunctions.SET_MAP_SHOW_MODE, mode, clientPid),
     )
 
     /**
      * Start navigation to home (type=0) or company (type=1).
      */
-    fun startNaviToHomeOrCompany(isCompany: Boolean): ApiResponse = sendRaw(
+    override fun startNaviToHomeOrCompany(isCompany: Boolean): ApiResponse = sendRaw(
         codec.buildRequest(
             BaiduFunctions.START_NAVI_TO_HOMEORCOMPANY,
             clientPid,
@@ -200,8 +243,12 @@ class BaiduLbsClient(
     /**
      * Query saved home (type=0) or company (type=1) POI via get_hcinfo.
      */
-    fun getHomeOrCompanyInfo(isCompany: Boolean): ApiResponse = sendRaw(
+    override fun getHomeOrCompanyInfo(isCompany: Boolean): ApiResponse = sendRaw(
         codec.buildGetHCInfoRequest(isCompany, clientPid),
+    )
+
+    override fun setHomeOrCompanyInfo(params: HCInfoParams): ApiResponse = sendRaw(
+        codec.buildSetHCInfoRequest(params, clientPid),
     )
 
     companion object {

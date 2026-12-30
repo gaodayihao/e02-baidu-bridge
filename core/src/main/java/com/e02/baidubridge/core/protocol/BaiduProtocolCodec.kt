@@ -16,6 +16,10 @@ class BaiduProtocolCodec(
     private val listenerRequestIds = ConcurrentHashMap<String, Int>()
 
     private val turnInfoListType = object : TypeToken<List<TurnInfo>>() {}.type
+    private val alongRouteSingleResultType =
+        object : TypeToken<SingleSearchResult<AlongRouteSearchResult>>() {}.type
+    private val reverseGeoSingleResultType =
+        object : TypeToken<SingleSearchResult<ReverseGeocodingResult>>() {}.type
 
     fun nextRequestId(): Int = requestIdGen.incrementAndGet()
 
@@ -93,6 +97,55 @@ class BaiduProtocolCodec(
         )
     }
 
+    fun buildNearbySearchRequest(params: SearchParams, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.REQUEST_NEAR_BY_SEARCH,
+            pid = pid,
+            data = gson.toJson(params),
+        )
+    }
+
+    fun buildAlongRouteSearchRequest(params: SearchParams, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.REQUEST_ALONG_ROUTE_SEARCH,
+            pid = pid,
+            data = gson.toJson(params),
+        )
+    }
+
+    fun buildReverseGeoSearchRequest(params: AntiGeoParam, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.REQUEST_REVERSE_GEO_SEARCH,
+            pid = pid,
+            data = gson.toJson(params),
+        )
+    }
+
+    fun buildSelectRouteRequest(params: SelectRouteParam, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.SELECT_ROUTE,
+            pid = pid,
+            data = gson.toJson(params),
+        )
+    }
+
+    fun buildSetHCInfoRequest(params: HCInfoParams, pid: String): ApiRequest {
+        return buildRequest(
+            function = BaiduFunctions.SET_HCINFO,
+            pid = pid,
+            data = gson.toJson(params),
+        )
+    }
+
+    fun buildIntControlRequest(function: String, value: Int, pid: String): ApiRequest {
+        // PrimitiveDataParser expects raw string representation of int.
+        return buildRequest(
+            function = function,
+            pid = pid,
+            data = value.toString(),
+        )
+    }
+
     fun buildBooleanControlRequest(function: String, value: Boolean, pid: String): ApiRequest {
         // PrimitiveDataParser expects raw string "true" / "false", not a JSON object.
         return buildRequest(
@@ -143,6 +196,21 @@ class BaiduProtocolCodec(
     fun parseSearchResult(resultJson: String?): SearchResult? {
         if (resultJson.isNullOrBlank()) return null
         return gson.fromJson(resultJson, SearchResult::class.java)
+    }
+
+    fun parseAlongRouteSingleResult(resultJson: String?): SingleSearchResult<AlongRouteSearchResult>? {
+        if (resultJson.isNullOrBlank()) return null
+        return gson.fromJson(resultJson, alongRouteSingleResultType)
+    }
+
+    fun parseReverseGeoSingleResult(resultJson: String?): SingleSearchResult<ReverseGeocodingResult>? {
+        if (resultJson.isNullOrBlank()) return null
+        return gson.fromJson(resultJson, reverseGeoSingleResultType)
+    }
+
+    fun parseBaiduLocation(resultJson: String?): BaiduLocation? {
+        if (resultJson.isNullOrBlank()) return null
+        return gson.fromJson(resultJson, BaiduLocation::class.java)
     }
 
     fun parseBaseSearchPoi(resultJson: String?): BaseSearchPoi? {
