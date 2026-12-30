@@ -40,6 +40,7 @@
             android:process=":bridge">
             <intent-filter>
                 <action android:name="com.baidu.action.naviauto.aidl.apiservice" />
+                <action android:name="com.e02.baidubridge.action.DISPLAY_SERVICE" />
             </intent-filter>
         </service>
     </application>

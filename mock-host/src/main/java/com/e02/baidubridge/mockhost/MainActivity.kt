@@ -1,10 +1,15 @@
 package com.e02.baidubridge.mockhost
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.os.Bundle
-import android.util.Log
+import android.os.IBinder
 import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -18,31 +23,30 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.baidu.naviauto.imaplbs.bean.CoDriveMapConfig
-import com.baidu.naviauto.imaplbs.bean.HudMapConfig
-import com.e02.baidubridge.core.client.BaiduLbsClient
-import com.e02.baidubridge.core.client.BaiduOffscreenMapClient
-import com.e02.baidubridge.core.protocol.ApiResponse
-import com.e02.baidubridge.core.protocol.BaiduFunctions
-import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
-import com.e02.baidubridge.core.protocol.BaseSearchPoi
-import com.e02.baidubridge.core.protocol.GeoPoint
-import com.e02.baidubridge.core.protocol.LaneInfoParam
-import com.e02.baidubridge.core.protocol.RoutePlanParams
-import com.e02.baidubridge.core.protocol.SearchParams
+import com.baidu.naviauto.INaviautoAPIService
+import com.baidu.naviauto.IOnMessageListener
+import com.e02.baidubridge.core.display.IBridgeDisplayService
+import com.e02.baidubridge.core.legacy.LegacyCmdConstants
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * Pure M2.5/M3 MockHost: ZERO direct Baidu connections.
+ * Connects strictly to LegacyBaiduBridgeService (:bridge) via:
+ * - INaviautoAPIService (commands + telemetry push)
+ * - IBridgeDisplayService (zero-copy offscreen Surface forwarding)
+ */
 class MainActivity : Activity() {
 
-    private val codec = BaiduProtocolCodec()
-    private lateinit var lbsClient: BaiduLbsClient
-    private lateinit var mapClient: BaiduOffscreenMapClient
-    private val ipcExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor()
+    private val reqSeq = AtomicInteger(1)
+    private val logLines = ArrayDeque<String>()
+    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     private lateinit var tvStatus: TextView
     private lateinit var tvTelemetry: TextView
@@ -65,223 +69,220 @@ class MainActivity : Activity() {
     @Volatile private var enlargeW = 0
     @Volatile private var enlargeH = 0
 
-    @Volatile private var desiredClusterMode: ClusterRenderMode = ClusterRenderMode.NONE
-    @Volatile private var attachedClusterMode: ClusterRenderMode = ClusterRenderMode.NONE
+    private enum class ClusterMode { NONE, CODRIVE, HUD }
+
+    @Volatile private var desiredClusterMode = ClusterMode.NONE
     @Volatile private var desiredWidgetActive = false
-    @Volatile private var attachedWidgetActive = false
     @Volatile private var desiredEnlargeActive = false
-    @Volatile private var attachedEnlargeActive = false
-    @Volatile private var pendingTestHcAndVia = false
 
-    private var lbsStateText = "未连接"
-    private var mapStateText = "未连接"
-    private var engineStateText = "未知"
+    @Volatile private var apiService: INaviautoAPIService? = null
+    @Volatile private var displayService: IBridgeDisplayService? = null
+    @Volatile private var isApiBound = false
+    @Volatile private var isDisplayBound = false
+    @Volatile private var pendingAutoSmoke = false
+    @Volatile private var pendingAutoDual = false
+
+    private var naviText = "-"
     private var tbtText = "-"
-    private var etaText = "-"
-    private var speedLimitText = "-"
+    private var speedText = "-"
 
-    private val logLines = ArrayDeque<String>()
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val messageListener = object : IOnMessageListener.Stub() {
+        override fun onMsgArrive(cmd: String?, reqId: String?, msg: String?) {
+            val preview = msg.orEmpty().let { if (it.length > 220) it.take(220) + "..." else it }
+            appendLog("[onMsgArrive] cmd=$cmd reqId=$reqId msg=$preview")
+        }
 
-    private val listenerPairs = listOf(
-        BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER to BaiduFunctions.REMOVE_ON_ENGINE_INIT_STATUS_LISTENER,
-        BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_TURN_INFO_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_REMAIN_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_REMAIN_INFO_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_LANE_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_LANE_INFO_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_SPEED_LIMIT_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_SPEED_LIMIT_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_NAVI_STATUS_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_NAVI_STATUS_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_CAMERA_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_CAMERA_INFO_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_ENLARGE_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_ENLARGE_INFO_CHANGE_LISTENER,
-        BaiduFunctions.ADD_ON_HUD_ENLARGE_INFO_CHANGE_LISTENER to BaiduFunctions.REMOVE_ON_HUD_ENLARGE_INFO_CHANGE_LISTENER,
-    )
+        override fun onPushMsg(topic: String?, msg: String?) {
+            val payload = msg.orEmpty()
+            when (topic) {
+                LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH -> {
+                    naviText = payload
+                }
+                LegacyCmdConstants.TOPIC_BRIDGE_TBT -> {
+                    tbtText = runCatching {
+                        val o = JSONObject(payload)
+                        "turn=${o.optInt("turnId")} ${o.optInt("nextTurnDistance")}m->${o.optString("nextRoadName")} rem=${o.optInt("remainDistance")}m/${o.optInt("remainTime")}s"
+                    }.getOrDefault(payload)
+                }
+                LegacyCmdConstants.TOPIC_BRIDGE_SPEED -> {
+                    speedText = runCatching {
+                        "${JSONObject(payload).optInt("speedLimit")}km/h"
+                    }.getOrDefault(payload)
+                }
+                LegacyCmdConstants.TOPIC_BRIDGE_LANE -> {
+                    runOnUiThread { renderLanes(payload) }
+                }
+            }
+            appendLog("[onPushMsg] $topic => $payload")
+            runOnUiThread { updateTelemetryBar() }
+        }
 
-    private enum class ClusterRenderMode { NONE, CODRIVE, HUD }
+        override fun onError(reqId: String?, errorCode: Int, errorMsg: String?) {
+            appendLog("[onError] reqId=$reqId code=$errorCode msg=$errorMsg")
+        }
+    }
+
+    private val apiConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val svc = INaviautoAPIService.Stub.asInterface(binder)
+            apiService = svc
+            runOnUiThread { updateStatusBar() }
+            appendLog("LegacyBridge 已连接")
+            executor.execute {
+                runCatching {
+                    svc.registerMessageListener(messageListener)
+                    val token = svc.authSDK("")
+                    appendLog("Handshake authSDK(\"\") => '$token'")
+                    if (pendingAutoSmoke) {
+                        pendingAutoSmoke = false
+                        runSmokeSuite()
+                    }
+                }.onFailure {
+                    appendLog("Handshake 失败: ${it.message}")
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            apiService = null
+            isApiBound = false
+            runOnUiThread { updateStatusBar() }
+            appendLog("LegacyBridge 已断开")
+        }
+    }
+
+    private val displayConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            displayService = IBridgeDisplayService.Stub.asInterface(binder)
+            runOnUiThread { updateStatusBar() }
+            appendLog("DisplayBridge 已连接")
+            executor.execute {
+                if (pendingAutoDual) {
+                    pendingAutoDual = false
+                    startDualCoDrive()
+                } else {
+                    reattachDesiredSurfaces()
+                }
+                refreshMapAidlStatus()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            displayService = null
+            isDisplayBound = false
+            runOnUiThread { updateStatusBar() }
+            appendLog("DisplayBridge 已断开")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        lbsClient = BaiduLbsClient(applicationContext, codec)
-        mapClient = BaiduOffscreenMapClient(applicationContext)
-
-        setupCallbacks()
         setContentView(buildContentView())
         updateStatusBar()
-
-        appendLog("MockHost 启动完成，pid=${lbsClient.clientPid}")
-        bindServices()
+        updateTelemetryBar()
+        appendLog("新架构 MockHost 启动（零直连百度，仅连 :bridge）")
         handleAutoMode(intent)
+        bindBridgeServices()
     }
 
-    override fun onNewIntent(intent: android.content.Intent?) {
+    override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAutoMode(intent)
-    }
-
-    private fun handleAutoMode(intent: android.content.Intent?) {
-        when (intent?.getStringExtra("auto_mode")) {
-            "dual_codrive" -> {
-                appendLog("auto_mode=dual_codrive")
-                startDualCoDrive()
-            }
-            "hud_widget" -> {
-                appendLog("auto_mode=hud_widget")
-                startHudPlusWidget()
-            }
-            "widget_only" -> {
-                appendLog("auto_mode=widget_only")
-                startWidgetOnly()
-            }
-            "test_hc_and_via" -> {
-                appendLog("auto_mode=test_hc_and_via")
-                if (lbsClient.isConnected) {
-                    runTestHcAndVia()
-                } else {
-                    pendingTestHcAndVia = true
-                }
-            }
+        if (pendingAutoSmoke && apiService != null) {
+            pendingAutoSmoke = false
+            executor.execute { runSmokeSuite() }
+        }
+        if (pendingAutoDual && displayService != null) {
+            pendingAutoDual = false
+            startDualCoDrive()
         }
     }
 
     override fun onDestroy() {
-        destroyAllRenders()
-        lbsClient.unbind()
-        mapClient.unbind()
-        ipcExecutor.shutdownNow()
+        runCatching { displayService?.destroyAllSurfaces() }
+        unbindBridgeServices()
+        executor.shutdownNow()
         super.onDestroy()
     }
 
-    private fun setupCallbacks() {
-        lbsClient.setCallback(object : BaiduLbsClient.Callback {
-            override fun onConnected(workKeyBase64: String) {
-                val preview = workKeyBase64.replace("\n", "").take(8)
-                lbsStateText = "已连接 key=$preview..."
-                appendLog("LBSApiService 握手成功 pid=${lbsClient.clientPid}, workKey=$preview...")
-                runOnUiThread { updateStatusBar() }
-                if (pendingTestHcAndVia) {
-                    pendingTestHcAndVia = false
-                    runTestHcAndVia()
-                }
-            }
-
-            override fun onDisconnected() {
-                lbsStateText = "已断开"
-                appendLog("LBSApiService 已断开")
-                runOnUiThread { updateStatusBar() }
-            }
-
-            override fun onEvent(response: ApiResponse) {
-                handleAsyncEvent(response)
-            }
-
-            override fun onError(message: String, cause: Throwable?) {
-                lbsStateText = "错误"
-                val detail = cause?.let { " (${it.javaClass.simpleName}: ${it.message})" } ?: ""
-                appendLog("LBS 错误: $message$detail")
-                runOnUiThread { updateStatusBar() }
-            }
-        })
-
-        mapClient.setCallback(object : BaiduOffscreenMapClient.Callback {
-            override fun onConnected() {
-                mapStateText = "已连接"
-                appendLog("MapAidlService 已连接")
-                runOnUiThread { updateStatusBar() }
-                runIpc("自动恢复渲染(onConnected)") {
-                    attachClusterIfDesired()
-                    attachWidgetIfDesired()
-                    attachEnlargeIfDesired()
-                }
-            }
-
-            override fun onDisconnected() {
-                mapStateText = "已断开"
-                attachedClusterMode = ClusterRenderMode.NONE
-                attachedWidgetActive = false
-                attachedEnlargeActive = false
-                appendLog("MapAidlService 已断开")
-                runOnUiThread { updateStatusBar() }
-            }
-        })
+    private fun handleAutoMode(intent: Intent?) {
+        when (intent?.getStringExtra("auto_mode")) {
+            "smoke" -> pendingAutoSmoke = true
+            "dual_codrive" -> pendingAutoDual = true
+        }
     }
+
+    // ---- UI Construction ----
 
     private fun buildContentView(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0E141B"))
+            setBackgroundColor(Color.parseColor("#0D1117"))
             setPadding(dp(8), dp(6), dp(8), dp(6))
         }
 
-        // Top status bar
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#161B22"))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+        }
         tvStatus = TextView(this).apply {
-            setTextColor(Color.parseColor("#E6EDF3"))
             textSize = 12f
             typeface = Typeface.MONOSPACE
-            setPadding(dp(6), dp(4), dp(6), dp(2))
-            setBackgroundColor(Color.parseColor("#16202A"))
+            setTextColor(Color.parseColor("#58A6FF"))
         }
-        root.addView(tvStatus, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-        // Telemetry summary
         tvTelemetry = TextView(this).apply {
-            setTextColor(Color.parseColor("#7EE787"))
-            textSize = 12f
+            textSize = 11f
             typeface = Typeface.MONOSPACE
-            setPadding(dp(6), dp(2), dp(6), dp(4))
-            setBackgroundColor(Color.parseColor("#16202A"))
-        }
-        root.addView(tvTelemetry, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-        // Lane bar (free width to verify 7+ lanes without truncation)
-        val laneScroll = HorizontalScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#121A22"))
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setTextColor(Color.parseColor("#7EE787"))
+            setPadding(0, dp(2), 0, 0)
         }
         laneContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(makeLaneChip("车道: 无数据", false))
+            setPadding(0, dp(3), 0, 0)
         }
-        laneScroll.addView(laneContainer)
-        root.addView(laneScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(2)
-        })
+        laneContainer.addView(makeLaneChip("车道: 无数据", false))
+        header.addView(tvStatus, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        header.addView(tvTelemetry, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        header.addView(laneContainer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        // Row 1: Connection & LBS controls
+        // Row 1: Legacy Bridge Commands (INaviautoAPIService)
         root.addView(buildButtonRow(
-            "冷启动FGS" to { coldBootFgs() },
-            "绑定服务" to { bindServices() },
-            "解绑服务" to { unbindServices() },
-            "查引擎状态" to { queryEngineInit() },
-            "订阅全部监听" to { subscribeAllListeners() },
-            "退订全部监听" to { unsubscribeAllListeners() },
-            "搜索:加油站" to { searchGasStation() },
-            "查家/公司" to { queryHomeAndCompany() },
-            "加途经点" to { testAddViaPoint() },
-            "算路:西湖" to { routePlanWestLake() },
-            "算路:机场立交" to { routePlanAirportInterchange() },
-            "取消导航" to { stopNavi() },
-            "静音" to { setTtsOpen(false) },
-            "取消静音" to { setTtsOpen(true) },
-            "回后台" to { backToBackground() },
-            "Legacy Bridge 联调" to { startActivity(android.content.Intent(this, LegacyBridgeTestActivity::class.java)) },
+            "一键冒烟" to { executor.execute { runSmokeSuite() } },
+            "重连Bridge" to { unbindBridgeServices(); bindBridgeServices() },
+            "搜:加油站" to { callAsync("cmd_searchKeyword") { s, r -> s.searchKeyword(reqJson(r, "cmd_searchKeyword", """"keyword":"加油站"""")) } },
+            "搜:空(跳页)" to { callAsync("cmd_searchKeyword") { s, r -> s.searchKeyword(reqJson(r, "cmd_searchKeyword", """"keyword":"""""")) } },
+            "周边:充电站" to { callAsync("cmd_searchNearby") { s, r -> s.searchNearby(reqJson(r, "cmd_searchNearby", """"keyword":"充电站","radius":5000""")) } },
+            "沿途:加油站" to { callAsync("cmd_searchAlongway") { s, r -> s.searchAlongWay(reqJson(r, "cmd_searchAlongway", """"keyword":"加油站"""")) } },
+            "查家/公司" to { callAsync("cmd_getFavoriteList") { s, r -> s.getFavoriteList(reqJson(r, "cmd_getFavoriteList")) } },
+            "当前定位" to { callAsync("cmd_getLastLocationInfo") { s, r -> s.getLastLocation(reqJson(r, "cmd_getLastLocationInfo")) } },
+            "逆地理" to { callAsync("cmd_antiGeo") { s, r -> s.reverseGeoCode(reqJson(r, "cmd_antiGeo", """"lat":30.25,"lng":120.15""")) } },
+            "算路:西湖" to { withApi("routePlanByDest") { it.routePlanByDest("""{"d_name":"西湖","d_lat":"30.248963","d_lng":"120.145687","coord_type":"gcj02"}""") } },
+            "加途经点" to { withApi("setNaviAddViaPoint") { appendLog("setNaviAddViaPoint => ${it.setNaviAddViaPoint("""{"name":"杭州东站","lat":"30.2909","lng":"120.2131"}""")}") } },
+            "回家" to { withApi("naviRouteHc(家)") { it.naviRouteHc("""{"type":0}""") } },
+            "去公司" to { withApi("naviRouteHc(公司)") { it.naviRouteHc("""{"type":1}""") } },
+            "取消导航" to { withApi("stopNavigation") { it.stopNavigation("{}") } },
+            "静音Toggle" to { withApi("setMapQuite") { appendLog("setMapQuite => ${it.setMapQuite("{}")}, isMapQuite=${it.isMapQuite("{}")}") } },
+            "退后台" to { withApi("exitMap") { it.exitMap("{}") } },
         ))
 
-        // Row 2: Offscreen Surface controls
+        // Row 2: Bridge Offscreen Display (IBridgeDisplayService -> ScreenCoordinator)
         root.addView(buildButtonRow(
             "双CoDrive" to { startDualCoDrive() },
             "仅启卡片" to { startWidgetOnly() },
-            "HUD+卡片" to { startHudPlusWidget() },
-            "3D车头+偏移" to { applyPresetToAttached(BaiduOffscreenMapClient.VIEW_MODE_BIRDVIEW) },
-            "2D车头" to { applyPresetToAttached(BaiduOffscreenMapClient.VIEW_MODE_HEADUP) },
-            "副屏放大+" to { zoomAttachedCoDrive(zoomIn = true) },
-            "副屏缩小-" to { zoomAttachedCoDrive(zoomIn = false) },
-            "仪表切HUD" to { switchClusterToHud() },
-            "启动路口图" to { startHudEnlarge() },
-            "暂停CoDrive" to { pauseCoDrive() },
-            "恢复CoDrive" to { resumeCoDrive() },
-            "销毁全部渲染" to { destroyAllRenders() },
-            "清空日志" to { clearLogs() },
+            "仪表HUD+卡片" to { startHudPlusWidget() },
+            "3D车头+偏移" to { applyPresetToBoth(VIEW_MODE_BIRDVIEW) },
+            "2D车头" to { applyPresetToBoth(VIEW_MODE_HEADUP) },
+            "副屏放大+" to { zoomBoth(true) },
+            "副屏缩小-" to { zoomBoth(false) },
+            "路口放大图" to { startEnlarge() },
+            "暂停CoDrive" to { withDisplay("pause") { it.pauseSurface(TAG_CLUSTER); it.pauseSurface(TAG_WIDGET) } },
+            "恢复CoDrive" to { withDisplay("resume") { it.resumeSurface(TAG_CLUSTER); it.resumeSurface(TAG_WIDGET) } },
+            "销毁全部屏" to { destroyAllRenders() },
+            "清空日志" to { synchronized(logLines) { logLines.clear() }; runOnUiThread { tvLog.text = "" } },
         ))
 
         // Middle: Dual SurfaceView preview area
@@ -290,30 +291,27 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(4))
         }
-
-        val clusterColumn = makePreviewColumn("仪表 1280×480 (cluster + enlarge)", 1280f / 480f) { frame ->
+        val clusterColumn = makePreviewColumn("仪表 1280×480 (cluster + enlarge, 经 :bridge)", 1280f / 480f) { frame ->
             clusterSurfaceView = SurfaceView(this)
             frame.addView(clusterSurfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
             enlargeSurfaceView = SurfaceView(this).apply {
                 setZOrderMediaOverlay(true)
+                // Required so Baidu hy/e.java PorterDuff.Mode.CLEAR clears to transparent instead of opaque black.
+                holder.setFormat(PixelFormat.TRANSLUCENT)
             }
-            val enlargeLp = FrameLayout.LayoutParams(dp(120), dp(90), Gravity.END or Gravity.BOTTOM).apply {
+            val enlargeLp = FrameLayout.LayoutParams(dp(116), dp(86), Gravity.END or Gravity.BOTTOM).apply {
                 rightMargin = dp(6)
                 bottomMargin = dp(6)
             }
             frame.addView(enlargeSurfaceView, enlargeLp)
         }
-        val widgetColumn = makePreviewColumn("桌面卡片 1120×642 (widget)", 1120f / 642f) { frame ->
+        val widgetColumn = makePreviewColumn("桌面卡片 1120×642 (widget, 经 :bridge)", 1120f / 642f) { frame ->
             widgetSurfaceView = SurfaceView(this)
             frame.addView(widgetSurfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
-
-        previewRow.addView(clusterColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.35f).apply {
-            rightMargin = dp(6)
-        })
+        previewRow.addView(clusterColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.35f).apply { rightMargin = dp(6) })
         previewRow.addView(widgetColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.0f))
-
         root.addView(previewRow, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1.2f))
 
         bindSurfaceCallbacks()
@@ -330,17 +328,13 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
         }
         logScrollView.addView(tvLog, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        root.addView(logScrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.9f).apply {
-            topMargin = dp(4)
-        })
+        root.addView(logScrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.9f).apply { topMargin = dp(4) })
 
         return root
     }
 
     private fun buildButtonRow(vararg items: Pair<String, () -> Unit>): View {
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(2))
@@ -354,38 +348,30 @@ class MainActivity : Activity() {
                 minimumHeight = dp(32)
                 minWidth = 0
                 minimumWidth = 0
+                gravity = Gravity.CENTER
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 setOnClickListener { action() }
             }
-            row.addView(btn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply {
-                rightMargin = dp(4)
-            })
+            row.addView(btn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { rightMargin = dp(4) })
         }
         scroll.addView(row)
         return scroll
     }
 
-    private fun makePreviewColumn(
-        title: String,
-        ratio: Float,
-        populate: (FrameLayout) -> Unit,
-    ): LinearLayout {
+    private fun makePreviewColumn(title: String, ratio: Float, populate: (FrameLayout) -> Unit): LinearLayout {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#16202A"))
             setPadding(dp(4), dp(3), dp(4), dp(4))
         }
-        val header = TextView(this).apply {
+        col.addView(TextView(this).apply {
             text = title
             textSize = 11f
             setTextColor(Color.parseColor("#9DB4C9"))
             setPadding(dp(2), 0, dp(2), dp(2))
-        }
-        col.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val frame = AspectRatioFrameLayout(this, ratio).apply {
-            setBackgroundColor(Color.parseColor("#000000"))
-        }
+        val frame = AspectRatioFrameLayout(this, ratio).apply { setBackgroundColor(Color.BLACK) }
         populate(frame)
         val holder = FrameLayout(this).apply {
             addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
@@ -393,6 +379,41 @@ class MainActivity : Activity() {
         col.addView(holder, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         return col
     }
+
+    private fun makeLaneChip(text: String, active: Boolean): TextView {
+        return TextView(this).apply {
+            this.text = text
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(if (active) Color.parseColor("#0D1117") else Color.parseColor("#8B949E"))
+            setBackgroundColor(if (active) Color.parseColor("#7EE787") else Color.parseColor("#21262D"))
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+        }
+    }
+
+    private fun renderLanes(json: String) {
+        laneContainer.removeAllViews()
+        runCatching {
+            val obj = JSONObject(json)
+            val enabled = obj.optBoolean("enabled", false)
+            val arr = obj.optJSONArray("lanes")
+            if (!enabled || arr == null || arr.length() == 0) {
+                laneContainer.addView(makeLaneChip("车道: 隐藏", false))
+                return
+            }
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val chip = makeLaneChip("${item.optInt("number")}:${item.optString("backIcon")}", true)
+                laneContainer.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    rightMargin = dp(4)
+                })
+            }
+        }.onFailure {
+            laneContainer.addView(makeLaneChip("车道: 解析失败", false))
+        }
+    }
+
+    // ---- Surface lifecycle forwarding to :bridge ----
 
     private fun bindSurfaceCallbacks() {
         clusterSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
@@ -403,36 +424,39 @@ class MainActivity : Activity() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 clusterSurface = holder.surface
-                val sizeChanged = width != clusterW || height != clusterH
                 clusterW = width
                 clusterH = height
-                if (width <= 0 || height <= 0 || !mapClient.isConnected) return
-                runIpc("cluster surfaceChanged") {
-                    if (attachedClusterMode == ClusterRenderMode.NONE && desiredClusterMode != ClusterRenderMode.NONE) {
-                        attachClusterIfDesired()
-                    } else if (sizeChanged) {
-                        when (attachedClusterMode) {
-                            ClusterRenderMode.CODRIVE -> mapClient.notifyCoDriveMapSurfaceChange(TAG_CLUSTER, width, height)
-                            ClusterRenderMode.HUD -> mapClient.notifyHUDMapSurfaceChange(TAG_CLUSTER, width, height)
-                            ClusterRenderMode.NONE -> Unit
-                        }
-                    }
+                if (desiredClusterMode != ClusterMode.NONE) {
+                    executor.execute { attachClusterNow() }
                 }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 clusterSurface = null
-                val mode = attachedClusterMode
-                attachedClusterMode = ClusterRenderMode.NONE
-                if (mode != ClusterRenderMode.NONE) {
-                    runIpc("cluster surfaceDestroyed") {
-                        when (mode) {
-                            ClusterRenderMode.CODRIVE -> mapClient.destroyCoDriveMap(TAG_CLUSTER)
-                            ClusterRenderMode.HUD -> mapClient.destroyHUDMap(TAG_CLUSTER)
-                            ClusterRenderMode.NONE -> Unit
-                        }
-                    }
+                executor.execute { runCatching { displayService?.detachSurface(TAG_CLUSTER) } }
+                appendLog("cluster Surface destroyed")
+            }
+        })
+
+        widgetSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                widgetSurface = holder.surface
+                appendLog("widget Surface created")
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                widgetSurface = holder.surface
+                widgetW = width
+                widgetH = height
+                if (desiredWidgetActive) {
+                    executor.execute { attachWidgetNow() }
                 }
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                widgetSurface = null
+                executor.execute { runCatching { displayService?.detachSurface(TAG_WIDGET) } }
+                appendLog("widget Surface destroyed")
             }
         })
 
@@ -446,656 +470,281 @@ class MainActivity : Activity() {
                 enlargeSurface = holder.surface
                 enlargeW = width
                 enlargeH = height
-                if (width > 0 && height > 0 && mapClient.isConnected && desiredEnlargeActive && !attachedEnlargeActive) {
-                    runIpc("enlarge surfaceChanged") { attachEnlargeIfDesired() }
+                if (desiredEnlargeActive) {
+                    executor.execute { attachEnlargeNow() }
                 }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 enlargeSurface = null
-                if (attachedEnlargeActive) {
-                    attachedEnlargeActive = false
-                    runIpc("enlarge surfaceDestroyed") {
-                        mapClient.destoryHUDEnlarge(TAG_ENLARGE)
-                    }
-                }
+                executor.execute { runCatching { displayService?.detachEnlargeSurface(TAG_ENLARGE) } }
+                appendLog("enlarge Surface destroyed")
             }
         })
-
-        widgetSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                widgetSurface = holder.surface
-                appendLog("widget Surface created")
-            }
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                widgetSurface = holder.surface
-                val sizeChanged = width != widgetW || height != widgetH
-                widgetW = width
-                widgetH = height
-                if (width <= 0 || height <= 0 || !mapClient.isConnected) return
-                runIpc("widget surfaceChanged") {
-                    if (!attachedWidgetActive && desiredWidgetActive) {
-                        attachWidgetIfDesired()
-                    } else if (attachedWidgetActive && sizeChanged) {
-                        mapClient.notifyCoDriveMapSurfaceChange(TAG_WIDGET, width, height)
-                    }
-                }
-            }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                widgetSurface = null
-                if (attachedWidgetActive) {
-                    attachedWidgetActive = false
-                    runIpc("widget surfaceDestroyed") {
-                        mapClient.destroyCoDriveMap(TAG_WIDGET)
-                    }
-                }
-            }
-        })
-    }
-
-    // ---- LBS Actions ----
-
-    private fun coldBootFgs() {
-        runIpc("冷启动FGS") {
-            val comp = BaiduLbsClient.startColdBootService(this)
-            appendLog("已启动 ForeGroundBroadcastExposeService -> $comp")
-        }
-    }
-
-    private fun bindServices() {
-        val lbsOk = lbsClient.bind()
-        val mapOk = mapClient.bind()
-        lbsStateText = if (lbsOk) "绑定中..." else "bind失败"
-        mapStateText = if (mapOk) "绑定中..." else "bind失败"
-        appendLog("bindService: LBS=$lbsOk, MapAidl=$mapOk")
-        updateStatusBar()
-    }
-
-    private fun unbindServices() {
-        destroyAllRenders()
-        lbsClient.unbind()
-        mapClient.unbind()
-        lbsStateText = "未连接"
-        mapStateText = "未连接"
-        appendLog("已解绑全部服务")
-        updateStatusBar()
-    }
-
-    private fun queryEngineInit() {
-        runIpc("查引擎状态") {
-            val resp = lbsClient.isEngineInit()
-            engineStateText = resp.result ?: "null"
-            appendLog("is_engine_init => err=${resp.errorCode}, result=${resp.result}")
-            runOnUiThread { updateStatusBar() }
-        }
-    }
-
-    private fun subscribeAllListeners() {
-        runIpc("订阅全部监听") {
-            for ((addFn, _) in listenerPairs) {
-                val resp = lbsClient.addListener(addFn)
-                appendLog("ADD $addFn (id=${resp.requestId}) => err=${resp.errorCode}, result=${resp.result}")
-            }
-        }
-    }
-
-    private fun unsubscribeAllListeners() {
-        runIpc("退订全部监听") {
-            for ((addFn, removeFn) in listenerPairs) {
-                try {
-                    val resp = lbsClient.removeListener(removeFn, addFn)
-                    appendLog("REMOVE $removeFn (id=${resp.requestId}) => err=${resp.errorCode}")
-                } catch (e: IllegalStateException) {
-                    appendLog("SKIP $removeFn: ${e.message}")
-                }
-            }
-        }
-    }
-
-    private fun searchGasStation() {
-        runIpc("搜索:加油站") {
-            val resp = lbsClient.keywordSearch(SearchParams(keyword = "加油站", pageCount = 10))
-            val taskId = codec.parseTaskId(resp.result)
-            appendLog("keywordSearch 同步返回 => err=${resp.errorCode}, taskId=$taskId, raw=${resp.result}")
-        }
-    }
-
-    private fun runTestHcAndVia() {
-        runIpc("自动实测:get_hcinfo+add_via_point") {
-            val engineResp = lbsClient.isEngineInit()
-            val engineMsg = "TEST is_engine_init => err=${engineResp.errorCode}, result=${engineResp.result}"
-            Log.i(LOG_TAG, engineMsg)
-            appendLog(engineMsg)
-            queryHomeAndCompanySync()
-            testAddViaPointSync()
-        }
-    }
-
-    private fun queryHomeAndCompany() {
-        runIpc("查家/公司") {
-            queryHomeAndCompanySync()
-        }
-    }
-
-    private fun queryHomeAndCompanySync() {
-        for (isCompany in listOf(false, true)) {
-            val label = if (isCompany) "company(1)" else "home(0)"
-            runCatching {
-                val resp = lbsClient.getHomeOrCompanyInfo(isCompany)
-                val parsed = runCatching { codec.parseBaseSearchPoi(resp.result) }.getOrNull()
-                val msg = "TEST get_hcinfo[$label] => err=${resp.errorCode}, msg=${resp.errorMessage}, raw=${resp.result}, parsed=$parsed"
-                Log.i(LOG_TAG, msg)
-                appendLog(msg)
-            }.onFailure {
-                val msg = "TEST get_hcinfo[$label] EXCEPTION => ${it.javaClass.simpleName}: ${it.message}"
-                Log.e(LOG_TAG, msg, it)
-                appendLog(msg)
-            }
-        }
-    }
-
-    private fun testAddViaPoint() {
-        runIpc("加途经点") {
-            testAddViaPointSync()
-        }
-    }
-
-    private fun testAddViaPointSync() {
-        runCatching {
-            val via = BaseSearchPoi(
-                name = "天安门广场",
-                address = "东长安街",
-                location = GeoPoint(lat = 39.905489, lng = 116.397631),
-            )
-            val resp = lbsClient.addViaPoint(via)
-            val msg = "TEST add_via_point => err=${resp.errorCode}, msg=${resp.errorMessage}, raw=${resp.result}"
-            Log.i(LOG_TAG, msg)
-            appendLog(msg)
-        }.onFailure {
-            val msg = "TEST add_via_point EXCEPTION => ${it.javaClass.simpleName}: ${it.message}"
-            Log.e(LOG_TAG, msg, it)
-            appendLog(msg)
-        }
-    }
-
-    private fun routePlanWestLake() {
-        runIpc("算路:西湖") {
-            val dest = BaseSearchPoi(
-                name = "杭州西湖",
-                location = GeoPoint(lat = 30.2590, lng = 120.1388),
-            )
-            val resp = lbsClient.routePlan(RoutePlanParams(end = dest))
-            appendLog("route_plan => err=${resp.errorCode}, msg=${resp.errorMessage}, result=${resp.result}")
-        }
-    }
-
-    private fun routePlanAirportInterchange() {
-        runIpc("算路:机场立交") {
-            val dest = BaseSearchPoi(
-                name = "北京首都国际机场T3航站楼",
-                location = GeoPoint(lat = 40.0799, lng = 116.6031),
-            )
-            val resp = lbsClient.routePlan(RoutePlanParams(end = dest))
-            appendLog("route_plan(机场立交) => err=${resp.errorCode}, msg=${resp.errorMessage}, result=${resp.result}")
-        }
-    }
-
-    private fun stopNavi() {
-        runIpc("取消导航") {
-            val resp = lbsClient.stopNavi()
-            appendLog("stop_navi => err=${resp.errorCode}, result=${resp.result}")
-        }
-    }
-
-    private fun setTtsOpen(open: Boolean) {
-        runIpc("set_ttsopen($open)") {
-            val resp = lbsClient.setTtsOpen(open)
-            appendLog("set_ttsopen($open) => err=${resp.errorCode}, result=${resp.result}")
-        }
-    }
-
-    private fun backToBackground() {
-        runIpc("回后台") {
-            val resp = lbsClient.backToBackground()
-            appendLog("back_to_background => err=${resp.errorCode}, result=${resp.result}")
-        }
-    }
-
-    // ---- Offscreen Render Actions ----
-
-    private fun previewDpi(): Int =
-        (resources.displayMetrics.densityDpi * 0.65f).toInt().coerceIn(120, 240)
-
-    private fun detachClusterLocked() {
-        when (attachedClusterMode) {
-            ClusterRenderMode.CODRIVE -> mapClient.destroyCoDriveMap(TAG_CLUSTER)
-            ClusterRenderMode.HUD -> mapClient.destroyHUDMap(TAG_CLUSTER)
-            ClusterRenderMode.NONE -> Unit
-        }
-        attachedClusterMode = ClusterRenderMode.NONE
-    }
-
-    private fun attachClusterIfDesired() {
-        val desired = desiredClusterMode
-        if (desired == ClusterRenderMode.NONE || !mapClient.isConnected) return
-        val cSurface = clusterSurface ?: return
-        if (!cSurface.isValid || attachedClusterMode == desired) return
-        val w = if (clusterW > 0) clusterW else CLUSTER_W
-        val h = if (clusterH > 0) clusterH else CLUSTER_H
-        val dpi = previewDpi()
-
-        detachClusterLocked()
-
-        when (desired) {
-            ClusterRenderMode.CODRIVE -> {
-                val clusterCfg = CoDriveMapConfig.newBuilder()
-                    .setWidth(w)
-                    .setHeight(h)
-                    .setCustomDpi(dpi)
-                    .setFpsHome(10)
-                    .setFpsNavi(20)
-                    .build()
-                mapClient.drawCoDriveMap(TAG_CLUSTER, cSurface, clusterCfg)
-                attachedClusterMode = ClusterRenderMode.CODRIVE
-                appendLog("已挂载仪表 drawCoDriveMap: ${w}x${h}, dpi=$dpi")
-                schedulePreset(TAG_CLUSTER, isCluster = true, viewMode = BaiduOffscreenMapClient.VIEW_MODE_BIRDVIEW)
-            }
-
-            ClusterRenderMode.HUD -> {
-                val hudCfg = HudMapConfig.newBuilder()
-                    .setWidth(w)
-                    .setHeight(h)
-                    .setOffsetX(0.0)
-                    .setOffsetY(-h * 0.22)
-                    .setMapLevel(18.0f)
-                    .build()
-                mapClient.drawHUDMap(TAG_CLUSTER, cSurface, hudCfg)
-                attachedClusterMode = ClusterRenderMode.HUD
-                appendLog("已挂载仪表 drawHUDMap: ${w}x${h}, offset=(0,${(-h * 0.22).toInt()}), level=18.0")
-            }
-
-            ClusterRenderMode.NONE -> Unit
-        }
-    }
-
-    private fun attachWidgetIfDesired() {
-        if (!desiredWidgetActive || !mapClient.isConnected) return
-        val wSurface = widgetSurface ?: return
-        if (!wSurface.isValid || attachedWidgetActive) return
-        val w = if (widgetW > 0) widgetW else WIDGET_W
-        val h = if (widgetH > 0) widgetH else WIDGET_H
-        val dpi = previewDpi()
-
-        val widgetCfg = CoDriveMapConfig.newBuilder()
-            .setWidth(w)
-            .setHeight(h)
-            .setCustomDpi(dpi)
-            .setFpsHome(10)
-            .setFpsNavi(20)
-            .build()
-        mapClient.drawCoDriveMap(TAG_WIDGET, wSurface, widgetCfg)
-        attachedWidgetActive = true
-        appendLog("已挂载卡片 drawCoDriveMap: ${w}x${h}, dpi=$dpi")
-        schedulePreset(TAG_WIDGET, isCluster = false, viewMode = BaiduOffscreenMapClient.VIEW_MODE_BIRDVIEW)
-    }
-
-    private fun schedulePreset(surfaceTag: String, isCluster: Boolean, viewMode: Int) {
-        for (delayMs in listOf(1200L, 3500L)) {
-            tvStatus.postDelayed({
-                runIpc("自动套用预设($surfaceTag@${delayMs}ms)") {
-                    if (isCluster && attachedClusterMode != ClusterRenderMode.CODRIVE) return@runIpc
-                    if (!isCluster && !attachedWidgetActive) return@runIpc
-                    applyCoDriveNaviPreset(surfaceTag, isCluster, viewMode)
-                }
-            }, delayMs)
-        }
-    }
-
-    private fun applyCoDriveNaviPreset(surfaceTag: String, isCluster: Boolean, viewMode: Int) {
-        val w = (if (isCluster) (if (clusterW > 0) clusterW else CLUSTER_W) else (if (widgetW > 0) widgetW else WIDGET_W)).toDouble()
-        val h = (if (isCluster) (if (clusterH > 0) clusterH else CLUSTER_H) else (if (widgetH > 0) widgetH else WIDGET_H)).toDouble()
-        val level = if (isCluster) 18.5f else 18.0f
-        val offsetX = if (isCluster) 0.0 else w * 0.22
-        val offsetY = if (isCluster) -h * 0.22 else -h * 0.18
-        mapClient.coDriveSetMapViewMode(surfaceTag, viewMode)
-        mapClient.coDriveSetMapLevel(surfaceTag, level, false)
-        mapClient.coDriveSetMapOffset(surfaceTag, offsetX, offsetY, false)
-        mapClient.coDriveEnableFollowingCar(surfaceTag)
-        appendLog("已套用预设[$surfaceTag]: mode=$viewMode, level=$level, offset=(${offsetX.toInt()},${offsetY.toInt()})")
-    }
-
-    private fun applyPresetToAttached(viewMode: Int) {
-        runIpc("套用视角预设(mode=$viewMode)") {
-            if (attachedClusterMode == ClusterRenderMode.CODRIVE) {
-                applyCoDriveNaviPreset(TAG_CLUSTER, isCluster = true, viewMode = viewMode)
-            }
-            if (attachedWidgetActive) {
-                applyCoDriveNaviPreset(TAG_WIDGET, isCluster = false, viewMode = viewMode)
-            }
-        }
-    }
-
-    private fun zoomAttachedCoDrive(zoomIn: Boolean) {
-        runIpc(if (zoomIn) "副屏放大+" else "副屏缩小-") {
-            if (attachedClusterMode == ClusterRenderMode.CODRIVE) {
-                if (zoomIn) mapClient.coDriveZoomIn(TAG_CLUSTER) else mapClient.coDriveZoomOut(TAG_CLUSTER)
-            }
-            if (attachedWidgetActive) {
-                if (zoomIn) mapClient.coDriveZoomIn(TAG_WIDGET) else mapClient.coDriveZoomOut(TAG_WIDGET)
-            }
-            appendLog(if (zoomIn) "已发送 coDriveZoomIn" else "已发送 coDriveZoomOut")
-        }
-    }
-
-    private fun attachEnlargeIfDesired() {
-        if (!desiredEnlargeActive || !mapClient.isConnected) return
-        val eSurface = enlargeSurface ?: return
-        if (!eSurface.isValid || attachedEnlargeActive) return
-        val w = if (enlargeW > 0) enlargeW else ENLARGE_W
-        val h = if (enlargeH > 0) enlargeH else ENLARGE_H
-
-        mapClient.drawHUDEnlarge(TAG_ENLARGE, eSurface, w, h, Color.parseColor("#FF101820"))
-        attachedEnlargeActive = true
-        appendLog("已挂载 drawHUDEnlarge: ${w}x${h}")
     }
 
     private fun startDualCoDrive() {
-        desiredClusterMode = ClusterRenderMode.CODRIVE
+        desiredClusterMode = ClusterMode.CODRIVE
         desiredWidgetActive = true
-        if (clusterSurface == null || widgetSurface == null) {
-            appendLog("Surface 尚未就绪 (cluster=${clusterSurface != null}, widget=${widgetSurface != null})，就绪后自动挂载")
-            return
-        }
-        runIpc("双CoDrive") {
-            attachClusterIfDesired()
-            attachWidgetIfDesired()
+        executor.execute {
+            attachClusterNow()
+            attachWidgetNow()
         }
     }
 
     private fun startWidgetOnly() {
-        desiredClusterMode = ClusterRenderMode.NONE
+        desiredClusterMode = ClusterMode.NONE
         desiredWidgetActive = true
-        runIpc("仅启卡片") {
-            detachClusterLocked()
-            if (widgetSurface == null) {
-                appendLog("widget Surface 尚未就绪，就绪后自动挂载")
-            } else {
-                attachWidgetIfDesired()
-            }
+        executor.execute {
+            runCatching { displayService?.detachSurface(TAG_CLUSTER) }
+            attachWidgetNow()
         }
     }
 
     private fun startHudPlusWidget() {
-        desiredClusterMode = ClusterRenderMode.HUD
+        desiredClusterMode = ClusterMode.HUD
         desiredWidgetActive = true
-        if (clusterSurface == null || widgetSurface == null) {
-            appendLog("Surface 尚未就绪 (cluster=${clusterSurface != null}, widget=${widgetSurface != null})，就绪后自动挂载")
-            return
-        }
-        runIpc("HUD+卡片") {
-            attachClusterIfDesired()
-            attachWidgetIfDesired()
+        executor.execute {
+            attachClusterNow()
+            attachWidgetNow()
         }
     }
 
-    private fun switchClusterToHud() {
-        desiredClusterMode = ClusterRenderMode.HUD
-        if (clusterSurface == null) {
-            appendLog("cluster Surface 尚未就绪，就绪后自动挂载 HUD")
-            return
-        }
-        runIpc("仪表切HUD") {
-            attachClusterIfDesired()
-        }
-    }
-
-    private fun startHudEnlarge() {
+    private fun startEnlarge() {
         desiredEnlargeActive = true
-        if (enlargeSurface == null) {
-            appendLog("enlarge Surface 尚未就绪，就绪后自动挂载")
-            return
-        }
-        runIpc("启动路口图") {
-            attachEnlargeIfDesired()
-        }
-    }
-
-    private fun pauseCoDrive() {
-        runIpc("暂停CoDrive") {
-            if (attachedClusterMode == ClusterRenderMode.CODRIVE) mapClient.pauseCoDriveMap(TAG_CLUSTER)
-            if (attachedWidgetActive) mapClient.pauseCoDriveMap(TAG_WIDGET)
-            appendLog("已发送 pauseCoDriveMap")
-        }
-    }
-
-    private fun resumeCoDrive() {
-        runIpc("恢复CoDrive") {
-            if (attachedClusterMode == ClusterRenderMode.CODRIVE) mapClient.resumeCoDriveMap(TAG_CLUSTER)
-            if (attachedWidgetActive) mapClient.resumeCoDriveMap(TAG_WIDGET)
-            appendLog("已发送 resumeCoDriveMap")
-        }
+        executor.execute { attachEnlargeNow() }
     }
 
     private fun destroyAllRenders() {
-        desiredClusterMode = ClusterRenderMode.NONE
+        desiredClusterMode = ClusterMode.NONE
         desiredWidgetActive = false
         desiredEnlargeActive = false
-        runIpc("销毁全部渲染") {
-            when (attachedClusterMode) {
-                ClusterRenderMode.CODRIVE -> mapClient.destroyCoDriveMap(TAG_CLUSTER)
-                ClusterRenderMode.HUD -> mapClient.destroyHUDMap(TAG_CLUSTER)
-                ClusterRenderMode.NONE -> Unit
+        withDisplay("destroyAllSurfaces") { it.destroyAllSurfaces() }
+    }
+
+    private fun reattachDesiredSurfaces() {
+        if (desiredClusterMode != ClusterMode.NONE) attachClusterNow()
+        if (desiredWidgetActive) attachWidgetNow()
+        if (desiredEnlargeActive) attachEnlargeNow()
+    }
+
+    private fun attachClusterNow() {
+        val svc = displayService ?: run { appendLog("cluster attach 等待 DisplayBridge"); return }
+        val surf = clusterSurface ?: return
+        if (!surf.isValid || clusterW <= 0 || clusterH <= 0) return
+        runCatching {
+            when (desiredClusterMode) {
+                ClusterMode.CODRIVE -> {
+                    svc.attachCoDriveSurface(TAG_CLUSTER, surf, clusterW, clusterH, 0, 10, 20)
+                    svc.applyCoDrivePreset(TAG_CLUSTER, VIEW_MODE_BIRDVIEW, 0.0, -clusterH * 0.22, 16.5f)
+                    appendLog("cluster CoDrive 已转交 :bridge (${clusterW}x$clusterH)")
+                }
+                ClusterMode.HUD -> {
+                    svc.attachHudSurface(TAG_CLUSTER, surf, clusterW, clusterH, 0.0, -clusterH * 0.22, 16.0f)
+                    appendLog("cluster HUD 已转交 :bridge (${clusterW}x$clusterH)")
+                }
+                ClusterMode.NONE -> Unit
             }
-            attachedClusterMode = ClusterRenderMode.NONE
-            if (attachedWidgetActive) {
-                mapClient.destroyCoDriveMap(TAG_WIDGET)
-                attachedWidgetActive = false
-            }
-            if (attachedEnlargeActive) {
-                mapClient.destoryHUDEnlarge(TAG_ENLARGE)
-                attachedEnlargeActive = false
-            }
-            appendLog("已销毁全部离屏渲染")
+            refreshMapAidlStatus()
+        }.onFailure {
+            appendLog("cluster attach 异常: ${it.message}")
         }
     }
 
-    // ---- Async Event Handling ----
+    private fun attachWidgetNow() {
+        val svc = displayService ?: run { appendLog("widget attach 等待 DisplayBridge"); return }
+        val surf = widgetSurface ?: return
+        if (!surf.isValid || widgetW <= 0 || widgetH <= 0) return
+        runCatching {
+            svc.attachCoDriveSurface(TAG_WIDGET, surf, widgetW, widgetH, 0, 10, 20)
+            svc.applyCoDrivePreset(TAG_WIDGET, VIEW_MODE_BIRDVIEW, widgetW * 0.22, -widgetH * 0.18, 16.5f)
+            appendLog("widget CoDrive 已转交 :bridge (${widgetW}x$widgetH)")
+            refreshMapAidlStatus()
+        }.onFailure {
+            appendLog("widget attach 异常: ${it.message}")
+        }
+    }
 
-    private fun handleAsyncEvent(response: ApiResponse) {
-        when (response.function) {
-            BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER -> {
-                engineStateText = response.result ?: "null"
-                appendLog("EVENT engine_init => ${response.result}")
-                runOnUiThread { updateStatusBar() }
+    private fun attachEnlargeNow() {
+        val svc = displayService ?: run { appendLog("enlarge attach 等待 DisplayBridge"); return }
+        val surf = enlargeSurface ?: return
+        if (!surf.isValid || enlargeW <= 0 || enlargeH <= 0) return
+        runCatching {
+            svc.attachEnlargeSurface(TAG_ENLARGE, surf, enlargeW, enlargeH, Color.TRANSPARENT)
+            appendLog("enlarge 已转交 :bridge (${enlargeW}x$enlargeH)")
+        }.onFailure {
+            appendLog("enlarge attach 异常: ${it.message}")
+        }
+    }
+
+    private fun applyPresetToBoth(viewMode: Int) {
+        withDisplay("applyPreset($viewMode)") { svc ->
+            if (clusterW > 0 && clusterH > 0) {
+                svc.applyCoDrivePreset(TAG_CLUSTER, viewMode, 0.0, -clusterH * 0.22, 16.5f)
             }
-
-            BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER -> {
-                val list = try {
-                    codec.parseTurnInfoList(response.result)
-                } catch (t: Throwable) {
-                    appendLog("EVENT turn_info 解析失败: ${t.message} raw=${response.result}")
-                    return
-                }
-                val first = list.firstOrNull()
-                tbtText = if (first != null) {
-                    "kind=${first.turnKind} ${first.distanceToNextTurn}m -> ${first.nextRoadName}"
-                } else {
-                    "空列表"
-                }
-                appendLog("EVENT turn_info (${list.size}) => $tbtText")
-                runOnUiThread { updateStatusBar() }
-            }
-
-            BaiduFunctions.ADD_ON_REMAIN_INFO_CHANGE_LISTENER -> {
-                val remain = try {
-                    codec.parseRemainInfo(response.result)
-                } catch (t: Throwable) {
-                    appendLog("EVENT remain_info 解析失败: ${t.message}")
-                    return
-                }
-                etaText = if (remain != null) {
-                    "${remain.remainDistance}m / ${remain.remainTime}s"
-                } else {
-                    "null"
-                }
-                appendLog("EVENT remain_info => $etaText")
-                runOnUiThread { updateStatusBar() }
-            }
-
-            BaiduFunctions.ADD_ON_LANE_INFO_CHANGE_LISTENER -> {
-                val laneParam = try {
-                    codec.parseLaneInfoParam(response.result)
-                } catch (t: Throwable) {
-                    appendLog("EVENT lane_info 解析失败: ${t.message}")
-                    return
-                }
-                val count = laneParam?.laneInfo?.itemList?.size ?: 0
-                appendLog("EVENT lane_info => status=${laneParam?.status}, lanes=$count")
-                runOnUiThread { renderLaneBar(laneParam) }
-            }
-
-            BaiduFunctions.ADD_ON_SPEED_LIMIT_CHANGE_LISTENER -> {
-                speedLimitText = response.result ?: "null"
-                appendLog("EVENT speed_limit => $speedLimitText")
-                runOnUiThread { updateStatusBar() }
-            }
-
-            BaiduFunctions.REQUEST_KEYWORD_SEARCH -> {
-                val res = try {
-                    codec.parseSearchResult(response.result)
-                } catch (t: Throwable) {
-                    appendLog("EVENT keyword_search 解析失败: ${t.message} raw=${response.result}")
-                    return
-                }
-                val firstPoi = res?.datas?.firstOrNull()
-                appendLog(
-                    "EVENT keyword_search taskId=${res?.taskId}, count=${res?.datas?.size ?: 0}, " +
-                        "first=${firstPoi?.name ?: "-"} (${firstPoi?.distance ?: "-"})",
-                )
-            }
-
-            BaiduFunctions.ADD_ON_ENLARGE_INFO_CHANGE_LISTENER,
-            BaiduFunctions.ADD_ON_HUD_ENLARGE_INFO_CHANGE_LISTENER -> {
-                val preview = response.result?.take(120) ?: "null"
-                val len = response.result?.length ?: 0
-                appendLog("EVENT ${response.function} (len=$len) => $preview")
-            }
-
-            else -> {
-                val body = response.result?.take(160) ?: "null"
-                appendLog("EVENT ${response.function} (err=${response.errorCode}) => $body")
+            if (widgetW > 0 && widgetH > 0) {
+                svc.applyCoDrivePreset(TAG_WIDGET, viewMode, widgetW * 0.22, -widgetH * 0.18, 16.5f)
             }
         }
     }
 
-    private fun renderLaneBar(param: LaneInfoParam?) {
-        laneContainer.removeAllViews()
-        val items = param?.laneInfo?.itemList
-        // Baidu LaneInfoParam status: 0 = SHOW, 1 = UPDATE, 2 = HIDE
-        if (param == null || param.status == 2 || items.isNullOrEmpty()) {
-            laneContainer.addView(makeLaneChip("车道: 无 (${param?.status ?: -1})", false))
-            return
-        }
-        laneContainer.addView(makeLaneChip("车道(${items.size}) ${param.laneInfo?.remainDistance ?: 0}m", false))
-        for ((idx, item) in items.withIndex()) {
-            val dirs = item.directionList.joinToString("/") { "${it.direction}${if (it.validType == 1) "*" else ""}" }
-            val highlight = item.directionList.any { it.validType == 1 }
-            laneContainer.addView(makeLaneChip("#${idx + 1}[$dirs]", highlight))
+    private fun zoomBoth(zoomIn: Boolean) {
+        withDisplay("zoom($zoomIn)") { svc ->
+            svc.zoomSurface(TAG_CLUSTER, zoomIn)
+            svc.zoomSurface(TAG_WIDGET, zoomIn)
         }
     }
 
-    private fun makeLaneChip(text: String, highlight: Boolean): TextView {
-        return TextView(this).apply {
-            this.text = text
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextColor(if (highlight) Color.parseColor("#0E141B") else Color.parseColor("#C9D1D9"))
-            setBackgroundColor(if (highlight) Color.parseColor("#56D364") else Color.parseColor("#243140"))
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                rightMargin = dp(4)
+    // ---- Service binding ----
+
+    private fun bindBridgeServices() {
+        if (!isApiBound) {
+            val intent = Intent(LegacyCmdConstants.ACTION_APISERVICE).apply {
+                component = ComponentName(BRIDGE_PKG, BRIDGE_SVC)
+            }
+            isApiBound = runCatching { bindService(intent, apiConn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+            appendLog("bind LegacyBridge => $isApiBound")
+        }
+        if (!isDisplayBound) {
+            val intent = Intent(LegacyCmdConstants.ACTION_BRIDGE_DISPLAY_SERVICE).apply {
+                component = ComponentName(BRIDGE_PKG, BRIDGE_SVC)
+            }
+            isDisplayBound = runCatching { bindService(intent, displayConn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+            appendLog("bind DisplayBridge => $isDisplayBound")
+        }
+    }
+
+    private fun unbindBridgeServices() {
+        runCatching { apiService?.unregisterMessageListener(messageListener) }
+        if (isApiBound) {
+            runCatching { unbindService(apiConn) }
+            isApiBound = false
+        }
+        if (isDisplayBound) {
+            runCatching { unbindService(displayConn) }
+            isDisplayBound = false
+        }
+        apiService = null
+        displayService = null
+        runOnUiThread { updateStatusBar() }
+    }
+
+    private fun runSmokeSuite() {
+        val svc = apiService ?: run { appendLog("[SMOKE] FAIL: LegacyBridge 未连接"); return }
+        var pass = 0
+        var fail = 0
+        fun check(label: String, block: () -> String) {
+            runCatching {
+                val res = block()
+                pass++
+                appendLog("[SMOKE PASS] $label => $res")
+            }.onFailure {
+                fail++
+                appendLog("[SMOKE FAIL] $label => ${it.javaClass.simpleName}: ${it.message}")
             }
         }
+        appendLog("=== SMOKE START ===")
+        check("authSDK") { svc.authSDK("") }
+        check("isNaviRunning") { svc.isNaviRunning().toString() }
+        check("getTrafficStatus") { svc.getTrafficStatus(reqJson(nextReq(), "cmd_getTrafficStatus")).toString() }
+        check("getMapZoomStatus") { svc.getMapZoomStatus(reqJson(nextReq(), "cmd_getMapZoomStatus")).toString() }
+        check("getMapViewMode") { svc.getMapViewMode(reqJson(nextReq(), "cmd_getMapViewMode")).toString() }
+        check("doCommutePush") { svc.doCommutePush(); "ok" }
+        check("getMapGuideStatus") { svc.getMapGuideStatus(reqJson(nextReq(), "cmd_getMapGuideStatus")).toString() }
+        check("getGuideInfo") { svc.getGuideInfo(reqJson(nextReq(), "cmd_getGuideInfo")); "sent" }
+        check("getAllHistoryRoute") { svc.getAllHistoryRoute(reqJson(nextReq(), "cmd_getAllHistoryRoutes")); "sent" }
+        check("getFavoriteList") { svc.getFavoriteList(reqJson(nextReq(), "cmd_getFavoriteList")); "sent" }
+        check("getLastLocation") { svc.getLastLocation(reqJson(nextReq(), "cmd_getLastLocationInfo")); "sent" }
+        check("searchKeyword") { svc.searchKeyword(reqJson(nextReq(), "cmd_searchKeyword", """"keyword":"加油站"""")); "sent" }
+        check("searchNearby") { svc.searchNearby(reqJson(nextReq(), "cmd_searchNearby", """"keyword":"充电站","radius":5000""")); "sent" }
+        check("setMapScale(1)") { svc.setMapScale("""{"type":1}"""); "sent" }
+        check("setMapScale(2)") { svc.setMapScale("""{"type":2}"""); "sent" }
+        check("setTraffic(true)") { svc.setTraffic("""{"itsOn":true}"""); "sent" }
+        check("setMapMode(1)") { svc.setMapMode("""{"mode":1}"""); "sent" }
+        check("setMapQuite(toggle1)") { svc.setMapQuite("{}").toString() }
+        check("setMapQuite(toggle2)") { svc.setMapQuite("{}").toString() }
+        appendLog("=== SMOKE DONE: pass=$pass fail=$fail ===")
     }
 
-    // ---- Helpers ----
+    private fun refreshMapAidlStatus() {
+        val connected = runCatching { displayService?.isMapAidlConnected == true }.getOrDefault(false)
+        runOnUiThread { updateStatusBar(connected) }
+    }
 
-    private fun runIpc(label: String, block: () -> Unit) {
-        if (ipcExecutor.isShutdown) return
-        ipcExecutor.execute {
-            try {
-                block()
-            } catch (t: Throwable) {
-                appendLog("$label 失败: ${t.javaClass.simpleName}: ${t.message}")
-            }
+    private fun updateStatusBar(mapAidlConnected: Boolean = false) {
+        val apiTxt = if (apiService != null) "已连接" else "未连接"
+        val dispTxt = if (displayService != null) "已连接" else "未连接"
+        val mapTxt = if (mapAidlConnected) "已连接" else "待命"
+        tvStatus.text = "LegacyBridge: $apiTxt  |  DisplayBridge: $dispTxt  |  MapAidl(via :bridge): $mapTxt"
+    }
+
+    private fun updateTelemetryBar() {
+        tvTelemetry.text = "Navi: $naviText  |  TBT: $tbtText  |  Speed: $speedText"
+    }
+
+    private fun callAsync(cmd: String, block: (INaviautoAPIService, String) -> Unit) {
+        val reqId = nextReq()
+        withApi("$cmd($reqId)") { svc -> block(svc, reqId) }
+    }
+
+    private fun withApi(label: String, block: (INaviautoAPIService) -> Unit) {
+        val svc = apiService ?: run { appendLog("[$label] 跳过: LegacyBridge 未连接"); return }
+        executor.execute {
+            runCatching { block(svc) }.onFailure { appendLog("[$label] 异常: ${it.message}") }
         }
     }
 
-    private fun updateStatusBar() {
-        tvStatus.text = "LBS: $lbsStateText | MapAidl: $mapStateText | Engine: $engineStateText | pid=${lbsClient.clientPid}"
-        tvTelemetry.text = "TBT: $tbtText | ETA: $etaText | 限速: $speedLimitText"
+    private fun withDisplay(label: String, block: (IBridgeDisplayService) -> Unit) {
+        val svc = displayService ?: run { appendLog("[$label] 跳过: DisplayBridge 未连接"); return }
+        executor.execute {
+            runCatching { block(svc) }.onFailure { appendLog("[$label] 异常: ${it.message}") }
+        }
     }
 
-    private fun appendLog(message: String) {
-        Log.i(LOG_TAG, message)
-        val line = "${timeFormat.format(Date())} $message"
+    private fun nextReq(): String = "mock_${reqSeq.getAndIncrement()}"
+
+    private fun reqJson(reqId: String, cmd: String, extra: String = ""): String =
+        if (extra.isEmpty()) """{"reqId":"$reqId","cmd":"$cmd","token":"mock"}"""
+        else """{"reqId":"$reqId","cmd":"$cmd","token":"mock",$extra}"""
+
+    private fun appendLog(line: String) {
+        val formatted = "${timeFormat.format(Date())} $line"
+        synchronized(logLines) {
+            logLines.addLast(formatted)
+            while (logLines.size > 150) logLines.removeFirst()
+        }
         runOnUiThread {
-            if (logLines.size >= MAX_LOG_LINES) {
-                logLines.removeFirst()
-            }
-            logLines.addLast(line)
-            tvLog.text = logLines.joinToString("\n")
+            tvLog.text = synchronized(logLines) { logLines.joinToString("\n") }
             logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
-    private fun clearLogs() {
-        logLines.clear()
-        tvLog.text = ""
-    }
-
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private class AspectRatioFrameLayout(
-        context: android.content.Context,
-        private val aspectRatio: Float,
-    ) : FrameLayout(context) {
+    private class AspectRatioFrameLayout(context: Context, private val ratio: Float) : FrameLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val maxW = MeasureSpec.getSize(widthMeasureSpec)
             val maxH = MeasureSpec.getSize(heightMeasureSpec)
-            if (maxW > 0 && maxH > 0) {
-                val targetW: Int
-                val targetH: Int
-                if (maxW.toFloat() / maxH > aspectRatio) {
-                    targetH = maxH
-                    targetW = (maxH * aspectRatio).toInt()
-                } else {
-                    targetW = maxW
-                    targetH = (maxW / aspectRatio).toInt()
-                }
-                super.onMeasure(
-                    MeasureSpec.makeMeasureSpec(targetW, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(targetH, MeasureSpec.EXACTLY),
-                )
-            } else {
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            var w = maxW
+            var h = (w / ratio).toInt()
+            if (h > maxH && maxH > 0) {
+                h = maxH
+                w = (h * ratio).toInt()
             }
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+            )
         }
     }
 
     companion object {
-        private const val LOG_TAG = "E02MockHost"
-        private const val MAX_LOG_LINES = 200
+        private const val BRIDGE_PKG = "com.e02.baidubridge.lsposed"
+        private const val BRIDGE_SVC = "com.e02.baidubridge.lsposed.service.LegacyBaiduBridgeService"
         private const val TAG_CLUSTER = "cluster"
         private const val TAG_WIDGET = "widget"
         private const val TAG_ENLARGE = "enlarge"
-        private const val CLUSTER_W = 1280
-        private const val CLUSTER_H = 480
-        private const val WIDGET_W = 1120
-        private const val WIDGET_H = 642
-        private const val ENLARGE_W = 320
-        private const val ENLARGE_H = 240
+        private const val VIEW_MODE_BIRDVIEW = 1
+        private const val VIEW_MODE_HEADUP = 2
     }
 }

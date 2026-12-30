@@ -27,6 +27,7 @@ object BaiduHook {
         BridgeLogger.log("BaiduHook", "installing BaiduHook in ${lpparam.processName}")
         hookPackageValidator(lpparam.classLoader)
         hookCoDriveAutoLevel(lpparam.classLoader)
+        hookHudEnlargeGate(lpparam.classLoader)
     }
 
     private fun hookPackageValidator(classLoader: ClassLoader) {
@@ -114,6 +115,30 @@ object BaiduHook {
             BridgeLogger.log("BaiduHook", "HOOK OK: yx.c\$d.onMapLoaded")
         }.onFailure {
             BridgeLogger.log("BaiduHook", "HOOK FAIL: yx.c\$d.onMapLoaded: ${it.message}")
+        }
+    }
+
+    /**
+     * gy/a.java (BNHudEnlargeImpl) gates BMAOffscreenJuncExpandView creation on
+     * jy.a.isHudOffscreenUsed(), which is false when using dual drawCoDriveMap without drawHUDMap.
+     */
+    private fun hookHudEnlargeGate(classLoader: ClassLoader) {
+        runCatching {
+            val hudOffscreenClass = XposedHelpers.findClass("jy.a", classLoader)
+            XposedHelpers.findAndHookMethod(
+                hudOffscreenClass,
+                "isHudOffscreenUsed",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (BridgeConfig.isBaiduModeInHook()) {
+                            param.result = true
+                        }
+                    }
+                },
+            )
+            BridgeLogger.log("BaiduHook", "HOOK OK: jy.a.isHudOffscreenUsed()")
+        }.onFailure {
+            BridgeLogger.log("BaiduHook", "HOOK FAIL: jy.a.isHudOffscreenUsed(): ${it.message}")
         }
     }
 

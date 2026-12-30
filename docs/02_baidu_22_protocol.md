@@ -295,6 +295,9 @@ Package: `com.baidu.naviauto.imaplbs.bean.CoDriveMapConfig`
 - **冷启动时序坑**：`yx/c.java` 的 `setMapLevel` 和 `o(viewMode)` 在 `onMapLoaded` 完成前会**静默吞掉指令并直接返回 `true`**，必须等地图加载完成后套用（或延迟补发）。
 - **动态缩放差异**：`drawHUDMap`（`jy/d.java:463`）底层原生调用了 `bMAMapViewController.setMapAutoLevelStatus(true)`；而 `drawCoDriveMap`（`yx/c.java`）未调用。M2/M3 可通过 LSPosed 在 `yx/c.java` 的 `onMapLoaded()` 补调 `setMapAutoLevelStatus(true)`，实现**双 `drawCoDriveMap` 原生车速/路况/路口动态缩放**（并支持模块配置切换「自动动态缩放 / 跟随主屏缩放 / 独立固定」）。
 - **底部水印（“百度地图 V21”）**：`CoDriveMapDef.Element` 40+ 图层开关中无隐藏水印 API。水印为引擎固定像素绘制，在真车 `1280×480` / `1120×642` 下占比显著小于模拟器预览框；M3 可按需在容器底部裁切约 `50px` 或尝试 LSPosed 隐藏。
+- **`drawHUDEnlarge` 两大实测避坑（2026-12-30）**：
+  1. **硬门控**：`gy/a.java`（`BNHudEnlargeImpl`）在创建 `BMAOffscreenJuncExpandView` 前两处硬校验 `jy.a.isHudOffscreenUsed()`（仅存在活跃 `drawHUDMap` 时返回 `true`）。若主力方案为双 `drawCoDriveMap`，必须通过 `BaiduHook` 拦截 `jy.a.isHudOffscreenUsed()` 返回 `true`。
+  2. **隐藏后黑框**：`hy/e.java` 在 `clearColor == 0`（`Color.TRANSPARENT`）时使用 `PorterDuff.Mode.CLEAR` 清屏；叠加层 `SurfaceView` 必须同时设置 `setZOrderMediaOverlay(true)` 与 **`holder.setFormat(PixelFormat.TRANSLUCENT)`**，否则路口结束清屏后会留下不透明黑框。
 
 ---
 

@@ -6,6 +6,7 @@ package com.e02.baidubridge.core.legacy
  */
 object LegacyCmdConstants {
     const val ACTION_APISERVICE = "com.baidu.action.naviauto.aidl.apiservice"
+    const val ACTION_BRIDGE_DISPLAY_SERVICE = "com.e02.baidubridge.action.DISPLAY_SERVICE"
     const val LEGACY_SERVICE_PKG = "com.baidu.naviauto"
     const val LEGACY_SERVICE_CLS = "com.baidu.naviauto.service.NaviautoAPIService"
 

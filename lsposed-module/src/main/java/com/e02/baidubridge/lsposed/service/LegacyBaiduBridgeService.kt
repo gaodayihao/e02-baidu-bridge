@@ -8,10 +8,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Process
 import android.os.RemoteCallbackList
+import android.view.Surface
 import com.baidu.naviauto.INaviautoAPIService
 import com.baidu.naviauto.IOnMessageListener
 import com.e02.baidubridge.core.client.BaiduLbsClient
+import com.e02.baidubridge.core.display.IBridgeDisplayService
 import com.e02.baidubridge.core.legacy.LegacyBridgeDispatcher
+import com.e02.baidubridge.core.legacy.LegacyCmdConstants
 import com.e02.baidubridge.core.protocol.ApiResponse
 import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
 import com.e02.baidubridge.lsposed.BuildConfig
@@ -34,6 +37,7 @@ class LegacyBaiduBridgeService : Service() {
     private lateinit var ipcExecutor: ExecutorService
     private lateinit var lbsClient: BaiduLbsClient
     private lateinit var dispatcher: LegacyBridgeDispatcher
+    private lateinit var screenCoordinator: ScreenCoordinator
 
     @Volatile
     private var isConnecting = false
@@ -402,6 +406,106 @@ class LegacyBaiduBridgeService : Service() {
         }
     }
 
+    private val displayStub = object : IBridgeDisplayService.Stub() {
+        override fun isMapAidlConnected(): Boolean {
+            enforceCallerAllowed("display.isMapAidlConnected")
+            return screenCoordinator.isConnected
+        }
+
+        override fun attachCoDriveSurface(
+            surfaceTag: String?,
+            surface: Surface?,
+            width: Int,
+            height: Int,
+            customDpi: Int,
+            fpsHome: Int,
+            fpsNavi: Int,
+        ) {
+            enforceCallerAllowed("display.attachCoDriveSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.attachCoDriveSurface(tag, surface, width, height, customDpi, fpsHome, fpsNavi)
+        }
+
+        override fun attachHudSurface(
+            surfaceTag: String?,
+            surface: Surface?,
+            width: Int,
+            height: Int,
+            offsetX: Double,
+            offsetY: Double,
+            mapLevel: Float,
+        ) {
+            enforceCallerAllowed("display.attachHudSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.attachHudSurface(tag, surface, width, height, offsetX, offsetY, mapLevel)
+        }
+
+        override fun notifySurfaceChanged(surfaceTag: String?, width: Int, height: Int) {
+            enforceCallerAllowed("display.notifySurfaceChanged")
+            val tag = surfaceTag ?: return
+            screenCoordinator.notifySurfaceChanged(tag, width, height)
+        }
+
+        override fun detachSurface(surfaceTag: String?) {
+            enforceCallerAllowed("display.detachSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.detachSurface(tag)
+        }
+
+        override fun pauseSurface(surfaceTag: String?) {
+            enforceCallerAllowed("display.pauseSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.pauseSurface(tag)
+        }
+
+        override fun resumeSurface(surfaceTag: String?) {
+            enforceCallerAllowed("display.resumeSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.resumeSurface(tag)
+        }
+
+        override fun attachEnlargeSurface(
+            surfaceTag: String?,
+            surface: Surface?,
+            width: Int,
+            height: Int,
+            backgroundColorInt: Int,
+        ) {
+            enforceCallerAllowed("display.attachEnlargeSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.attachEnlargeSurface(tag, surface, width, height, backgroundColorInt)
+        }
+
+        override fun detachEnlargeSurface(surfaceTag: String?) {
+            enforceCallerAllowed("display.detachEnlargeSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.detachEnlargeSurface(tag)
+        }
+
+        override fun applyCoDrivePreset(
+            surfaceTag: String?,
+            viewMode: Int,
+            offsetX: Double,
+            offsetY: Double,
+            mapLevel: Float,
+        ) {
+            enforceCallerAllowed("display.applyCoDrivePreset")
+            val tag = surfaceTag ?: return
+            screenCoordinator.applyCoDrivePreset(tag, viewMode, offsetX, offsetY, mapLevel)
+        }
+
+        override fun zoomSurface(surfaceTag: String?, zoomIn: Boolean) {
+            enforceCallerAllowed("display.zoomSurface")
+            val tag = surfaceTag ?: return
+            screenCoordinator.zoomSurface(tag, zoomIn)
+        }
+
+        override fun destroyAllSurfaces() {
+            enforceCallerAllowed("display.destroyAllSurfaces")
+            screenCoordinator.destroyAllSurfaces()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val settings = BridgeConfig.readInBridge(applicationContext)
@@ -412,6 +516,9 @@ class LegacyBaiduBridgeService : Service() {
         ipcExecutor = Executors.newSingleThreadExecutor()
         val codec = BaiduProtocolCodec()
         lbsClient = BaiduLbsClient(applicationContext, codec)
+        screenCoordinator = ScreenCoordinator(applicationContext, mainHandler) { msg ->
+            BridgeLogger.log("ScreenCoord", msg)
+        }
         dispatcher = LegacyBridgeDispatcher(
             gateway = lbsClient,
             codec = codec,
@@ -448,7 +555,14 @@ class LegacyBaiduBridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder {
         BridgeLogger.log(SCOPE, "onBind action=${intent?.action}")
         ensureBaiduConnected()
-        return stub
+        return if (intent?.action == LegacyCmdConstants.ACTION_BRIDGE_DISPLAY_SERVICE) {
+            if (::screenCoordinator.isInitialized) {
+                screenCoordinator.ensureConnected()
+            }
+            displayStub
+        } else {
+            stub
+        }
     }
 
     override fun onDestroy() {
@@ -456,6 +570,9 @@ class LegacyBaiduBridgeService : Service() {
         delayedTasks.values.forEach { mainHandler.removeCallbacks(it) }
         delayedTasks.clear()
         listeners.kill()
+        if (::screenCoordinator.isInitialized) {
+            screenCoordinator.destroy()
+        }
         if (::lbsClient.isInitialized) {
             runCatching { lbsClient.unbind() }
         }
