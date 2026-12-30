@@ -147,6 +147,33 @@ class MainActivity : Activity() {
         }
         leftCol.addView(zoomGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
+        leftCol.addView(sectionLabel("仪表 / 卡片渲染样式（M3 生效）"))
+        val renderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val clusterGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbClusterCo = makeRenderRadio("仪表CoDrive", settings.clusterRenderMode == BridgeConfig.RENDER_CODRIVE)
+        val rbClusterHud = makeRenderRadio("仪表HUD", settings.clusterRenderMode == BridgeConfig.RENDER_HUD)
+        clusterGroup.addView(rbClusterCo)
+        clusterGroup.addView(rbClusterHud)
+        clusterGroup.setOnCheckedChangeListener { _, checkedId ->
+            val mode = if (checkedId == rbClusterHud.id) BridgeConfig.RENDER_HUD else BridgeConfig.RENDER_CODRIVE
+            updateSettings(settings.copy(clusterRenderMode = mode))
+        }
+        val widgetGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbWidgetCo = makeRenderRadio("卡片CoDrive", settings.widgetRenderMode == BridgeConfig.RENDER_CODRIVE)
+        val rbWidgetHud = makeRenderRadio("卡片HUD", settings.widgetRenderMode == BridgeConfig.RENDER_HUD)
+        widgetGroup.addView(rbWidgetCo)
+        widgetGroup.addView(rbWidgetHud)
+        widgetGroup.setOnCheckedChangeListener { _, checkedId ->
+            val mode = if (checkedId == rbWidgetHud.id) BridgeConfig.RENDER_HUD else BridgeConfig.RENDER_CODRIVE
+            updateSettings(settings.copy(widgetRenderMode = mode))
+        }
+        renderRow.addView(clusterGroup, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        renderRow.addView(widgetGroup, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        leftCol.addView(renderRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
         val cbCruise = CheckBox(this).apply {
             text = "允许巡航时飞屏（默认仅导航态）"
             setTextColor(Color.parseColor("#C9D1D9"))
@@ -269,6 +296,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun makeRenderRadio(label: String, checked: Boolean): RadioButton {
+        return RadioButton(this).apply {
+            id = View.generateViewId()
+            text = label
+            textSize = 11f
+            setTextColor(Color.parseColor("#C9D1D9"))
+            isChecked = checked
+        }
+    }
+
     private fun sectionLabel(text: String): TextView {
         return TextView(this).apply {
             this.text = text
@@ -307,7 +344,7 @@ class MainActivity : Activity() {
         val lspText = if (isModuleActive()) "已激活" else "未激活"
         val rootText = if (rootOk) "可用" else "未知/不可用"
         val mapText = if (settings.isBaiduMode) "百度 22.2.1" else "原厂高德"
-        tvStatus.text = "LSPosed: $lspText  |  Root: $rootText  |  当前模式: $mapText  |  缩放: ${settings.dynamicZoomMode}"
+        tvStatus.text = "LSPosed: $lspText  |  Root: $rootText  |  模式: $mapText  |  缩放: ${settings.dynamicZoomMode}  |  仪:${settings.clusterRenderMode} 卡:${settings.widgetRenderMode}"
     }
 
     private fun appendLog(msg: String) {

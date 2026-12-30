@@ -55,24 +55,28 @@ class MainActivity : Activity() {
     private lateinit var logScrollView: ScrollView
 
     private lateinit var clusterSurfaceView: SurfaceView
-    private lateinit var enlargeSurfaceView: SurfaceView
+    private lateinit var clusterEnlargeSurfaceView: SurfaceView
     private lateinit var widgetSurfaceView: SurfaceView
+    private lateinit var widgetEnlargeSurfaceView: SurfaceView
 
     private var clusterSurface: Surface? = null
-    private var enlargeSurface: Surface? = null
+    private var clusterEnlargeSurface: Surface? = null
     private var widgetSurface: Surface? = null
+    private var widgetEnlargeSurface: Surface? = null
 
     @Volatile private var clusterW = 0
     @Volatile private var clusterH = 0
     @Volatile private var widgetW = 0
     @Volatile private var widgetH = 0
-    @Volatile private var enlargeW = 0
-    @Volatile private var enlargeH = 0
+    @Volatile private var clusterEnlargeW = 0
+    @Volatile private var clusterEnlargeH = 0
+    @Volatile private var widgetEnlargeW = 0
+    @Volatile private var widgetEnlargeH = 0
 
-    private enum class ClusterMode { NONE, CODRIVE, HUD }
+    private enum class DisplayMode { NONE, CODRIVE, HUD }
 
-    @Volatile private var desiredClusterMode = ClusterMode.NONE
-    @Volatile private var desiredWidgetActive = false
+    @Volatile private var desiredClusterMode = DisplayMode.NONE
+    @Volatile private var desiredWidgetMode = DisplayMode.NONE
     @Volatile private var desiredEnlargeActive = false
 
     @Volatile private var apiService: INaviautoAPIService? = null
@@ -271,9 +275,12 @@ class MainActivity : Activity() {
 
         // Row 2: Bridge Offscreen Display (IBridgeDisplayService -> ScreenCoordinator)
         root.addView(buildButtonRow(
-            "双CoDrive" to { startDualCoDrive() },
-            "仅启卡片" to { startWidgetOnly() },
-            "仪表HUD+卡片" to { startHudPlusWidget() },
+            "双CoDrive" to { setDisplayModes(DisplayMode.CODRIVE, DisplayMode.CODRIVE) },
+            "双HUD" to { setDisplayModes(DisplayMode.HUD, DisplayMode.HUD) },
+            "仪HUD+卡Co" to { setDisplayModes(DisplayMode.HUD, DisplayMode.CODRIVE) },
+            "仪Co+卡HUD" to { setDisplayModes(DisplayMode.CODRIVE, DisplayMode.HUD) },
+            "仅卡片Co" to { setDisplayModes(DisplayMode.NONE, DisplayMode.CODRIVE) },
+            "仅卡片HUD" to { setDisplayModes(DisplayMode.NONE, DisplayMode.HUD) },
             "3D车头+偏移" to { applyPresetToBoth(VIEW_MODE_BIRDVIEW) },
             "2D车头" to { applyPresetToBoth(VIEW_MODE_HEADUP) },
             "副屏放大+" to { zoomBoth(true) },
@@ -291,24 +298,33 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(4))
         }
-        val clusterColumn = makePreviewColumn("仪表 1280×480 (cluster + enlarge, 经 :bridge)", 1280f / 480f) { frame ->
+        val clusterColumn = makePreviewColumn("仪表 1280×480 (cluster + 左侧路口图)", 1280f / 480f) { frame ->
             clusterSurfaceView = SurfaceView(this)
             frame.addView(clusterSurfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-            enlargeSurfaceView = SurfaceView(this).apply {
+            clusterEnlargeSurfaceView = SurfaceView(this).apply {
                 setZOrderMediaOverlay(true)
                 // Required so Baidu hy/e.java PorterDuff.Mode.CLEAR clears to transparent instead of opaque black.
                 holder.setFormat(PixelFormat.TRANSLUCENT)
             }
-            val enlargeLp = FrameLayout.LayoutParams(dp(116), dp(86), Gravity.END or Gravity.BOTTOM).apply {
-                rightMargin = dp(6)
-                bottomMargin = dp(6)
+            val enlargeLp = FrameLayout.LayoutParams(dp(130), dp(98), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                leftMargin = dp(10)
             }
-            frame.addView(enlargeSurfaceView, enlargeLp)
+            frame.addView(clusterEnlargeSurfaceView, enlargeLp)
         }
-        val widgetColumn = makePreviewColumn("桌面卡片 1120×642 (widget, 经 :bridge)", 1120f / 642f) { frame ->
+        val widgetColumn = makePreviewColumn("桌面卡片 1120×642 (widget + 左下路口图)", 1120f / 642f) { frame ->
             widgetSurfaceView = SurfaceView(this)
             frame.addView(widgetSurfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+            widgetEnlargeSurfaceView = SurfaceView(this).apply {
+                setZOrderMediaOverlay(true)
+                holder.setFormat(PixelFormat.TRANSLUCENT)
+            }
+            val widgetEnlargeLp = FrameLayout.LayoutParams(dp(116), dp(86), Gravity.START or Gravity.BOTTOM).apply {
+                leftMargin = dp(6)
+                bottomMargin = dp(6)
+            }
+            frame.addView(widgetEnlargeSurfaceView, widgetEnlargeLp)
         }
         previewRow.addView(clusterColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.35f).apply { rightMargin = dp(6) })
         previewRow.addView(widgetColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.0f))
@@ -426,7 +442,7 @@ class MainActivity : Activity() {
                 clusterSurface = holder.surface
                 clusterW = width
                 clusterH = height
-                if (desiredClusterMode != ClusterMode.NONE) {
+                if (desiredClusterMode != DisplayMode.NONE) {
                     executor.execute { attachClusterNow() }
                 }
             }
@@ -448,7 +464,7 @@ class MainActivity : Activity() {
                 widgetSurface = holder.surface
                 widgetW = width
                 widgetH = height
-                if (desiredWidgetActive) {
+                if (desiredWidgetMode != DisplayMode.NONE) {
                     executor.execute { attachWidgetNow() }
                 }
             }
@@ -460,72 +476,92 @@ class MainActivity : Activity() {
             }
         })
 
-        enlargeSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+        clusterEnlargeSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                enlargeSurface = holder.surface
-                appendLog("enlarge Surface created")
+                clusterEnlargeSurface = holder.surface
+                appendLog("cluster enlarge Surface created")
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                enlargeSurface = holder.surface
-                enlargeW = width
-                enlargeH = height
+                clusterEnlargeSurface = holder.surface
+                clusterEnlargeW = width
+                clusterEnlargeH = height
                 if (desiredEnlargeActive) {
-                    executor.execute { attachEnlargeNow() }
+                    executor.execute { attachClusterEnlargeNow() }
                 }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                enlargeSurface = null
-                executor.execute { runCatching { displayService?.detachEnlargeSurface(TAG_ENLARGE) } }
-                appendLog("enlarge Surface destroyed")
+                clusterEnlargeSurface = null
+                executor.execute { runCatching { displayService?.detachEnlargeSurface(TAG_ENLARGE_CLUSTER) } }
+                appendLog("cluster enlarge Surface destroyed")
+            }
+        })
+
+        widgetEnlargeSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                widgetEnlargeSurface = holder.surface
+                appendLog("widget enlarge Surface created")
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                widgetEnlargeSurface = holder.surface
+                widgetEnlargeW = width
+                widgetEnlargeH = height
+                if (desiredEnlargeActive) {
+                    executor.execute { attachWidgetEnlargeNow() }
+                }
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                widgetEnlargeSurface = null
+                executor.execute { runCatching { displayService?.detachEnlargeSurface(TAG_ENLARGE_WIDGET) } }
+                appendLog("widget enlarge Surface destroyed")
             }
         })
     }
 
-    private fun startDualCoDrive() {
-        desiredClusterMode = ClusterMode.CODRIVE
-        desiredWidgetActive = true
-        executor.execute {
-            attachClusterNow()
-            attachWidgetNow()
-        }
-    }
+    private fun startDualCoDrive() = setDisplayModes(DisplayMode.CODRIVE, DisplayMode.CODRIVE)
 
-    private fun startWidgetOnly() {
-        desiredClusterMode = ClusterMode.NONE
-        desiredWidgetActive = true
+    private fun setDisplayModes(clusterMode: DisplayMode, widgetMode: DisplayMode) {
+        desiredClusterMode = clusterMode
+        desiredWidgetMode = widgetMode
         executor.execute {
-            runCatching { displayService?.detachSurface(TAG_CLUSTER) }
-            attachWidgetNow()
-        }
-    }
-
-    private fun startHudPlusWidget() {
-        desiredClusterMode = ClusterMode.HUD
-        desiredWidgetActive = true
-        executor.execute {
-            attachClusterNow()
-            attachWidgetNow()
+            if (clusterMode == DisplayMode.NONE) {
+                runCatching { displayService?.detachSurface(TAG_CLUSTER) }
+            } else {
+                attachClusterNow()
+            }
+            if (widgetMode == DisplayMode.NONE) {
+                runCatching { displayService?.detachSurface(TAG_WIDGET) }
+            } else {
+                attachWidgetNow()
+            }
         }
     }
 
     private fun startEnlarge() {
         desiredEnlargeActive = true
-        executor.execute { attachEnlargeNow() }
+        executor.execute {
+            attachClusterEnlargeNow()
+            attachWidgetEnlargeNow()
+        }
     }
 
     private fun destroyAllRenders() {
-        desiredClusterMode = ClusterMode.NONE
-        desiredWidgetActive = false
+        desiredClusterMode = DisplayMode.NONE
+        desiredWidgetMode = DisplayMode.NONE
         desiredEnlargeActive = false
         withDisplay("destroyAllSurfaces") { it.destroyAllSurfaces() }
     }
 
     private fun reattachDesiredSurfaces() {
-        if (desiredClusterMode != ClusterMode.NONE) attachClusterNow()
-        if (desiredWidgetActive) attachWidgetNow()
-        if (desiredEnlargeActive) attachEnlargeNow()
+        if (desiredClusterMode != DisplayMode.NONE) attachClusterNow()
+        if (desiredWidgetMode != DisplayMode.NONE) attachWidgetNow()
+        if (desiredEnlargeActive) {
+            attachClusterEnlargeNow()
+            attachWidgetEnlargeNow()
+        }
     }
 
     private fun attachClusterNow() {
@@ -534,16 +570,16 @@ class MainActivity : Activity() {
         if (!surf.isValid || clusterW <= 0 || clusterH <= 0) return
         runCatching {
             when (desiredClusterMode) {
-                ClusterMode.CODRIVE -> {
+                DisplayMode.CODRIVE -> {
                     svc.attachCoDriveSurface(TAG_CLUSTER, surf, clusterW, clusterH, 0, 10, 20)
                     svc.applyCoDrivePreset(TAG_CLUSTER, VIEW_MODE_BIRDVIEW, 0.0, -clusterH * 0.22, 16.5f)
                     appendLog("cluster CoDrive 已转交 :bridge (${clusterW}x$clusterH)")
                 }
-                ClusterMode.HUD -> {
+                DisplayMode.HUD -> {
                     svc.attachHudSurface(TAG_CLUSTER, surf, clusterW, clusterH, 0.0, -clusterH * 0.22, 16.0f)
                     appendLog("cluster HUD 已转交 :bridge (${clusterW}x$clusterH)")
                 }
-                ClusterMode.NONE -> Unit
+                DisplayMode.NONE -> Unit
             }
             refreshMapAidlStatus()
         }.onFailure {
@@ -556,24 +592,45 @@ class MainActivity : Activity() {
         val surf = widgetSurface ?: return
         if (!surf.isValid || widgetW <= 0 || widgetH <= 0) return
         runCatching {
-            svc.attachCoDriveSurface(TAG_WIDGET, surf, widgetW, widgetH, 0, 10, 20)
-            svc.applyCoDrivePreset(TAG_WIDGET, VIEW_MODE_BIRDVIEW, widgetW * 0.22, -widgetH * 0.18, 16.5f)
-            appendLog("widget CoDrive 已转交 :bridge (${widgetW}x$widgetH)")
+            when (desiredWidgetMode) {
+                DisplayMode.CODRIVE -> {
+                    svc.attachCoDriveSurface(TAG_WIDGET, surf, widgetW, widgetH, 0, 10, 20)
+                    svc.applyCoDrivePreset(TAG_WIDGET, VIEW_MODE_BIRDVIEW, widgetW * 0.22, -widgetH * 0.18, 16.5f)
+                    appendLog("widget CoDrive 已转交 :bridge (${widgetW}x$widgetH)")
+                }
+                DisplayMode.HUD -> {
+                    svc.attachHudSurface(TAG_WIDGET, surf, widgetW, widgetH, widgetW * 0.22, -widgetH * 0.18, 16.0f)
+                    appendLog("widget HUD 已转交 :bridge (${widgetW}x$widgetH)")
+                }
+                DisplayMode.NONE -> Unit
+            }
             refreshMapAidlStatus()
         }.onFailure {
             appendLog("widget attach 异常: ${it.message}")
         }
     }
 
-    private fun attachEnlargeNow() {
-        val svc = displayService ?: run { appendLog("enlarge attach 等待 DisplayBridge"); return }
-        val surf = enlargeSurface ?: return
-        if (!surf.isValid || enlargeW <= 0 || enlargeH <= 0) return
+    private fun attachClusterEnlargeNow() {
+        val svc = displayService ?: run { appendLog("cluster enlarge attach 等待 DisplayBridge"); return }
+        val surf = clusterEnlargeSurface ?: return
+        if (!surf.isValid || clusterEnlargeW <= 0 || clusterEnlargeH <= 0) return
         runCatching {
-            svc.attachEnlargeSurface(TAG_ENLARGE, surf, enlargeW, enlargeH, Color.TRANSPARENT)
-            appendLog("enlarge 已转交 :bridge (${enlargeW}x$enlargeH)")
+            svc.attachEnlargeSurface(TAG_ENLARGE_CLUSTER, surf, clusterEnlargeW, clusterEnlargeH, Color.TRANSPARENT)
+            appendLog("enlarge_cluster 已转交 :bridge (${clusterEnlargeW}x$clusterEnlargeH)")
         }.onFailure {
-            appendLog("enlarge attach 异常: ${it.message}")
+            appendLog("enlarge_cluster attach 异常: ${it.message}")
+        }
+    }
+
+    private fun attachWidgetEnlargeNow() {
+        val svc = displayService ?: run { appendLog("widget enlarge attach 等待 DisplayBridge"); return }
+        val surf = widgetEnlargeSurface ?: return
+        if (!surf.isValid || widgetEnlargeW <= 0 || widgetEnlargeH <= 0) return
+        runCatching {
+            svc.attachEnlargeSurface(TAG_ENLARGE_WIDGET, surf, widgetEnlargeW, widgetEnlargeH, Color.TRANSPARENT)
+            appendLog("enlarge_widget 已转交 :bridge (${widgetEnlargeW}x$widgetEnlargeH)")
+        }.onFailure {
+            appendLog("enlarge_widget attach 异常: ${it.message}")
         }
     }
 
@@ -743,7 +800,8 @@ class MainActivity : Activity() {
         private const val BRIDGE_SVC = "com.e02.baidubridge.lsposed.service.LegacyBaiduBridgeService"
         private const val TAG_CLUSTER = "cluster"
         private const val TAG_WIDGET = "widget"
-        private const val TAG_ENLARGE = "enlarge"
+        private const val TAG_ENLARGE_CLUSTER = "enlarge_cluster"
+        private const val TAG_ENLARGE_WIDGET = "enlarge_widget"
         private const val VIEW_MODE_BIRDVIEW = 1
         private const val VIEW_MODE_HEADUP = 2
     }

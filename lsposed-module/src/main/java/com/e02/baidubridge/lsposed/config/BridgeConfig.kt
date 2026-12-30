@@ -8,6 +8,8 @@ import java.util.Properties
 data class BridgeSettings(
     val activeMap: String = BridgeConfig.MAP_AMAP,
     val dynamicZoomMode: String = BridgeConfig.ZOOM_AUTO,
+    val clusterRenderMode: String = BridgeConfig.RENDER_CODRIVE,
+    val widgetRenderMode: String = BridgeConfig.RENDER_CODRIVE,
     val cruiseClusterEnabled: Boolean = false,
     val cropLogoEnabled: Boolean = true,
 ) {
@@ -29,6 +31,8 @@ object BridgeConfig {
 
     const val KEY_ACTIVE_MAP = "active_map"
     const val KEY_DYNAMIC_ZOOM_MODE = "dynamic_zoom_mode"
+    const val KEY_CLUSTER_RENDER_MODE = "cluster_render_mode"
+    const val KEY_WIDGET_RENDER_MODE = "widget_render_mode"
     const val KEY_CRUISE_CLUSTER = "cruise_cluster_enabled"
     const val KEY_CROP_LOGO = "crop_logo_enabled"
 
@@ -39,12 +43,17 @@ object BridgeConfig {
     const val ZOOM_FOLLOW_MAIN = "follow_main"
     const val ZOOM_FIXED = "fixed"
 
+    const val RENDER_CODRIVE = "codrive"
+    const val RENDER_HUD = "hud"
+
     @Suppress("DEPRECATION")
     fun loadFromUi(context: Context): BridgeSettings {
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return BridgeSettings(
             activeMap = sp.getString(KEY_ACTIVE_MAP, MAP_AMAP) ?: MAP_AMAP,
             dynamicZoomMode = sp.getString(KEY_DYNAMIC_ZOOM_MODE, ZOOM_AUTO) ?: ZOOM_AUTO,
+            clusterRenderMode = sp.getString(KEY_CLUSTER_RENDER_MODE, RENDER_CODRIVE) ?: RENDER_CODRIVE,
+            widgetRenderMode = sp.getString(KEY_WIDGET_RENDER_MODE, RENDER_CODRIVE) ?: RENDER_CODRIVE,
             cruiseClusterEnabled = sp.getBoolean(KEY_CRUISE_CLUSTER, false),
             cropLogoEnabled = sp.getBoolean(KEY_CROP_LOGO, true),
         )
@@ -55,6 +64,8 @@ object BridgeConfig {
         sp.edit()
             .putString(KEY_ACTIVE_MAP, settings.activeMap)
             .putString(KEY_DYNAMIC_ZOOM_MODE, settings.dynamicZoomMode)
+            .putString(KEY_CLUSTER_RENDER_MODE, settings.clusterRenderMode)
+            .putString(KEY_WIDGET_RENDER_MODE, settings.widgetRenderMode)
             .putBoolean(KEY_CRUISE_CLUSTER, settings.cruiseClusterEnabled)
             .putBoolean(KEY_CROP_LOGO, settings.cropLogoEnabled)
             .apply()
@@ -65,6 +76,8 @@ object BridgeConfig {
         val content = buildString {
             appendLine("$KEY_ACTIVE_MAP=${settings.activeMap}")
             appendLine("$KEY_DYNAMIC_ZOOM_MODE=${settings.dynamicZoomMode}")
+            appendLine("$KEY_CLUSTER_RENDER_MODE=${settings.clusterRenderMode}")
+            appendLine("$KEY_WIDGET_RENDER_MODE=${settings.widgetRenderMode}")
             appendLine("$KEY_CRUISE_CLUSTER=${settings.cruiseClusterEnabled}")
             appendLine("$KEY_CROP_LOGO=${settings.cropLogoEnabled}")
         }
@@ -88,6 +101,8 @@ object BridgeConfig {
                 return BridgeSettings(
                     activeMap = props.getProperty(KEY_ACTIVE_MAP, MAP_AMAP),
                     dynamicZoomMode = props.getProperty(KEY_DYNAMIC_ZOOM_MODE, ZOOM_AUTO),
+                    clusterRenderMode = props.getProperty(KEY_CLUSTER_RENDER_MODE, RENDER_CODRIVE),
+                    widgetRenderMode = props.getProperty(KEY_WIDGET_RENDER_MODE, RENDER_CODRIVE),
                     cruiseClusterEnabled = props.getProperty(KEY_CRUISE_CLUSTER, "false").toBoolean(),
                     cropLogoEnabled = props.getProperty(KEY_CROP_LOGO, "true").toBoolean(),
                 )
@@ -99,6 +114,8 @@ object BridgeConfig {
             return BridgeSettings(
                 activeMap = xsp.getString(KEY_ACTIVE_MAP, MAP_AMAP) ?: MAP_AMAP,
                 dynamicZoomMode = xsp.getString(KEY_DYNAMIC_ZOOM_MODE, ZOOM_AUTO) ?: ZOOM_AUTO,
+                clusterRenderMode = xsp.getString(KEY_CLUSTER_RENDER_MODE, RENDER_CODRIVE) ?: RENDER_CODRIVE,
+                widgetRenderMode = xsp.getString(KEY_WIDGET_RENDER_MODE, RENDER_CODRIVE) ?: RENDER_CODRIVE,
                 cruiseClusterEnabled = xsp.getBoolean(KEY_CRUISE_CLUSTER, false),
                 cropLogoEnabled = xsp.getBoolean(KEY_CROP_LOGO, true),
             )
@@ -124,6 +141,8 @@ object BridgeConfig {
                 return BridgeSettings(
                     activeMap = props.getProperty(KEY_ACTIVE_MAP, MAP_BAIDU),
                     dynamicZoomMode = props.getProperty(KEY_DYNAMIC_ZOOM_MODE, ZOOM_AUTO),
+                    clusterRenderMode = props.getProperty(KEY_CLUSTER_RENDER_MODE, RENDER_CODRIVE),
+                    widgetRenderMode = props.getProperty(KEY_WIDGET_RENDER_MODE, RENDER_CODRIVE),
                     cruiseClusterEnabled = props.getProperty(KEY_CRUISE_CLUSTER, "false").toBoolean(),
                     cropLogoEnabled = props.getProperty(KEY_CROP_LOGO, "true").toBoolean(),
                 )
