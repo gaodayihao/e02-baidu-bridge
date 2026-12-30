@@ -49,6 +49,18 @@ class BaiduBridgeController(
     @Volatile
     private var isNavigating: Boolean = false
 
+    @Volatile
+    private var coreListenersSubscribed: Boolean = false
+
+    private var subscribeRetryCount: Int = 0
+
+    private val subscribeRetryRunnable = Runnable {
+        if (!lbsClient.isConnected || coreListenersSubscribed) return@Runnable
+        runIpcSafely("retrySubscribe") {
+            trySubscribeCoreListeners("retry_$subscribeRetryCount")
+        }
+    }
+
     private data class PendingSearch(
         val proxy: Any,
         val requestModel: Any,
@@ -71,20 +83,31 @@ class BaiduBridgeController(
         lbsClient.setCallback(object : BaiduLbsClient.Callback {
             override fun onConnected(workKeyBase64: String) {
                 isStarting = false
+                coreListenersSubscribed = false
+                subscribeRetryCount = 0
+                mainHandler.removeCallbacks(subscribeRetryRunnable)
                 BridgeLogger.log("Bridge", "LBS connected inside XSFNaviService (keyLen=${workKeyBase64.length})")
                 // Mark original MapBaseProxy state as connected (bh.g = 2) and wake waiting threads.
                 runCatching { XposedHelpers.callMethod(proxyRef, "t") }
                     .onFailure { BridgeLogger.log("Bridge", "proxy.t() failed: ${it.message}") }
                 runIpcSafely("onConnected") {
-                    subscribeCoreListeners()
+                    runCatching {
+                        val initResp = lbsClient.addListener(BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER)
+                        BridgeLogger.log("Bridge", "ADD ${BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER} => err=${initResp.errorCode}")
+                    }.onFailure {
+                        BridgeLogger.log("Bridge", "ADD ${BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER} failed: ${it.message}")
+                    }
                     postMapStatus(STATUS_CONNECTED)
-                    syncInitialNaviStatus()
+                    trySubscribeCoreListeners("onConnected")
                 }
             }
 
             override fun onDisconnected() {
                 isStarting = false
                 isNavigating = false
+                coreListenersSubscribed = false
+                subscribeRetryCount = 0
+                mainHandler.removeCallbacks(subscribeRetryRunnable)
                 BridgeLogger.log("Bridge", "LBS disconnected inside XSFNaviService")
                 runCatching { XposedHelpers.callMethod(proxyRef, "u") }
                     .onFailure { BridgeLogger.log("Bridge", "proxy.u() failed: ${it.message}") }
@@ -113,6 +136,9 @@ class BaiduBridgeController(
     fun destroy() {
         isStarting = false
         isNavigating = false
+        coreListenersSubscribed = false
+        subscribeRetryCount = 0
+        mainHandler.removeCallbacks(subscribeRetryRunnable)
         pendingSearches.clear()
         runCatching { lbsClient.unbind() }
         ipcExecutor.shutdownNow()
@@ -144,14 +170,54 @@ class BaiduBridgeController(
         postMapStatus(if (active) STATUS_NAVI_START else STATUS_NAVI_STOP)
     }
 
-    private fun subscribeCoreListeners() {
+    private fun trySubscribeCoreListeners(trigger: String) {
+        if (!lbsClient.isConnected || coreListenersSubscribed) return
+        val initResp = runCatching { lbsClient.isEngineInit() }.getOrNull()
+        val rawInit = initResp?.result?.trim()?.removeSurrounding("\"")
+        val ready = initResp != null && initResp.errorCode == 0 && rawInit.equals("true", ignoreCase = true)
+        if (!ready) {
+            BridgeLogger.log(
+                "Bridge",
+                "[INIT] is_engine_init err=${initResp?.errorCode} result='$rawInit' (trigger=$trigger) -> deferring listeners",
+            )
+            scheduleSubscribeRetry()
+            return
+        }
+        var allOk = true
         for (fn in coreListeners) {
             runCatching {
                 val resp = lbsClient.addListener(fn)
                 BridgeLogger.log("Bridge", "ADD $fn => err=${resp.errorCode}")
+                if (resp.errorCode != 0) allOk = false
             }.onFailure {
+                allOk = false
                 BridgeLogger.log("Bridge", "ADD $fn failed: ${it.message}")
             }
+        }
+        if (allOk) {
+            coreListenersSubscribed = true
+            mainHandler.removeCallbacks(subscribeRetryRunnable)
+            BridgeLogger.log("Bridge", "[INIT] core listeners active (trigger=$trigger)")
+            syncInitialNaviStatus()
+        } else {
+            scheduleSubscribeRetry()
+        }
+    }
+
+    private fun scheduleSubscribeRetry() {
+        if (coreListenersSubscribed || !lbsClient.isConnected) return
+        if (subscribeRetryCount >= MAX_SUBSCRIBE_RETRIES) {
+            BridgeLogger.log("Bridge", "[INIT] core listeners retry exhausted ($subscribeRetryCount)")
+            return
+        }
+        subscribeRetryCount += 1
+        mainHandler.removeCallbacks(subscribeRetryRunnable)
+        mainHandler.postDelayed(subscribeRetryRunnable, SUBSCRIBE_RETRY_DELAY_MS)
+    }
+
+    private fun ensureCoreListenersSubscribed(trigger: String) {
+        if (!coreListenersSubscribed && lbsClient.isConnected) {
+            trySubscribeCoreListeners(trigger)
         }
     }
 
@@ -195,6 +261,7 @@ class BaiduBridgeController(
                 invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
                 return@execute
             }
+            ensureCoreListenersSubscribed("routePlan")
             runCatching {
                 val destPoi = XposedHelpers.callMethod(requestModel, "getDestPoiInfo")
                     ?: throw IllegalArgumentException("destPoiInfo is null")
@@ -332,6 +399,7 @@ class BaiduBridgeController(
                 invokeFail(proxy, requestModel, ERR_NOT_READY, "Baidu LBS not connected", observer)
                 return@execute
             }
+            ensureCoreListenersSubscribed("specialPoiNavi")
             runCatching {
                 val poiType = XposedHelpers.callMethod(requestModel, "getPoiType") as? Int ?: 0
                 BridgeLogger.log("Bridge", "[E02->BAIDU] specialPoiNavi poiType=$poiType")
@@ -368,6 +436,7 @@ class BaiduBridgeController(
 
     fun goHome() {
         ipcExecutor.execute {
+            ensureCoreListenersSubscribed("goHome")
             runCatching {
                 val resp = lbsClient.startNaviToHomeOrCompany(isCompany = false)
                 BridgeLogger.log("Bridge", "[E02->BAIDU] goHome err=${resp.errorCode}")
@@ -379,6 +448,7 @@ class BaiduBridgeController(
 
     fun goCompany() {
         ipcExecutor.execute {
+            ensureCoreListenersSubscribed("goCompany")
             runCatching {
                 val resp = lbsClient.startNaviToHomeOrCompany(isCompany = true)
                 BridgeLogger.log("Bridge", "[E02->BAIDU] goCompany err=${resp.errorCode}")
@@ -396,6 +466,7 @@ class BaiduBridgeController(
             }.onFailure {
                 BridgeLogger.log("Bridge", "openMap failed: ${it.message}")
             }
+            ensureCoreListenersSubscribed("openMap")
         }
     }
 
@@ -417,6 +488,7 @@ class BaiduBridgeController(
             }.onFailure {
                 BridgeLogger.log("Bridge", "openDestinationSearch failed: ${it.message}")
             }
+            ensureCoreListenersSubscribed("openDestinationSearch")
         }
     }
 
@@ -512,7 +584,11 @@ class BaiduBridgeController(
     fun requestNaviState() {
         runIpcSafely("requestNaviState") {
             if (lbsClient.isConnected) {
-                syncInitialNaviStatus()
+                if (coreListenersSubscribed) {
+                    syncInitialNaviStatus()
+                } else {
+                    trySubscribeCoreListeners("requestNaviState")
+                }
             }
         }
     }
@@ -532,6 +608,14 @@ class BaiduBridgeController(
 
     private fun handleAsyncEvent(response: ApiResponse) {
         when (response.function) {
+            BaiduFunctions.ADD_ON_ENGINE_INIT_STATUS_LISTENER -> {
+                BridgeLogger.log("Bridge", "[EVENT] engine_init result=${response.result}")
+                if (!coreListenersSubscribed) {
+                    runIpcSafely("engineInitEvent") {
+                        trySubscribeCoreListeners("engine_init_event")
+                    }
+                }
+            }
             BaiduFunctions.REQUEST_KEYWORD_SEARCH -> handleSearchEvent(response)
             BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER -> handleTurnInfo(response.result)
             BaiduFunctions.ADD_ON_REMAIN_INFO_CHANGE_LISTENER -> handleRemainInfo(response.result)
@@ -771,5 +855,7 @@ class BaiduBridgeController(
         private const val ERR_NO_RESULT = 10023
         private const val ERR_UNSUPPORTED_VIA_ACTION = 10028
         private const val SEARCH_TIMEOUT_MS = 10_000L
+        private const val SUBSCRIBE_RETRY_DELAY_MS = 2_000L
+        private const val MAX_SUBSCRIBE_RETRIES = 20
     }
 }

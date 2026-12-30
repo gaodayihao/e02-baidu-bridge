@@ -250,9 +250,11 @@ object XsfNaviHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val ctrl = controller ?: return
-                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4617a") ?: return
-                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4618b") ?: return
-                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        val (requestModel, proxy, observer) = extractByTaskFields(param.thisObject, gClass, cl, "ai")
+                            ?: run {
+                                param.result = null
+                                return
+                            }
                         ctrl.handleViaModify(proxy, requestModel, observer)
                         param.result = null
                     }
@@ -284,9 +286,11 @@ object XsfNaviHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val ctrl = controller ?: return
-                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4679a") ?: return
-                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4680b") ?: return
-                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        val (requestModel, proxy, observer) = extractByTaskFields(param.thisObject, gClass, cl, "u")
+                            ?: run {
+                                param.result = null
+                                return
+                            }
                         ctrl.handleSpecialPoiNavi(proxy, requestModel, observer)
                         param.result = null
                     }
@@ -302,9 +306,11 @@ object XsfNaviHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val ctrl = controller ?: return
-                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4663a") ?: return
-                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4664b") ?: return
-                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        val (requestModel, proxy, observer) = extractByTaskFields(param.thisObject, gClass, cl, "m")
+                            ?: run {
+                                param.result = null
+                                return
+                            }
                         ctrl.handleCancelNavi(proxy, requestModel, observer)
                         param.result = null
                     }
@@ -320,9 +326,11 @@ object XsfNaviHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!BridgeConfig.isBaiduModeInHook()) return
                         val ctrl = controller ?: return
-                        val requestModel = XposedHelpers.getObjectField(param.thisObject, "f4659a") ?: return
-                        val proxy = XposedHelpers.getObjectField(param.thisObject, "f4660b") ?: return
-                        val observer = XposedHelpers.callMethod(param.thisObject, "b") ?: return
+                        val (requestModel, proxy, observer) = extractByTaskFields(param.thisObject, gClass, cl, "k")
+                            ?: run {
+                                param.result = null
+                                return
+                            }
                         ctrl.handleBackToMap(proxy, requestModel, observer)
                         param.result = null
                     }
@@ -426,6 +434,57 @@ object XsfNaviHook {
         }.onFailure {
             BridgeLogger.log("XsfHook", "HOOK FAIL: BaiduMapProxy: ${it.message}")
         }
+    }
+
+    /**
+     * Extracts (requestModel, proxy, observer) from obfuscated ecarx.naviservice.map.by subclasses
+     * (ai, u, m, k). Real bytecode uses field names "a"/"b" (JADX renames them to f46xxa/f46xxb).
+     */
+    private fun extractByTaskFields(
+        task: Any,
+        gClass: Class<*>,
+        cl: ClassLoader,
+        tag: String,
+    ): Triple<Any, Any, Any>? {
+        val baseModelClass = runCatching {
+            XposedHelpers.findClass("com.ecarx.sdk.navi.model.base.NaviBaseModel", cl)
+        }.getOrNull()
+
+        val requestModel = runCatching { XposedHelpers.getObjectField(task, "a") }.getOrNull()
+            ?: task.javaClass.declaredFields.firstOrNull { field ->
+                val matchesType = baseModelClass != null && baseModelClass.isAssignableFrom(field.type)
+                if (matchesType) {
+                    field.isAccessible = true
+                    field.get(task) != null
+                } else {
+                    false
+                }
+            }?.let { it.get(task) }
+            ?: task.javaClass.declaredFields.firstOrNull { field ->
+                if (gClass.isAssignableFrom(field.type)) return@firstOrNull false
+                field.isAccessible = true
+                field.get(task) != null
+            }?.let { it.get(task) }
+
+        val proxy = runCatching { XposedHelpers.getObjectField(task, "b") }.getOrNull()
+            ?.takeIf { gClass.isInstance(it) }
+            ?: task.javaClass.declaredFields.firstOrNull { field ->
+                gClass.isAssignableFrom(field.type)
+            }?.let { field ->
+                field.isAccessible = true
+                field.get(task)
+            }
+
+        val observer = runCatching { XposedHelpers.callMethod(task, "b") }.getOrNull()
+
+        if (requestModel == null || proxy == null || observer == null) {
+            BridgeLogger.log(
+                "XsfHook",
+                "extractByTaskFields[$tag] missing: req=${requestModel != null} proxy=${proxy != null} obs=${observer != null}",
+            )
+            return null
+        }
+        return Triple(requestModel, proxy, observer)
     }
 
     private fun postDefaultMapEvent(cl: ClassLoader, vendor: Int) {
