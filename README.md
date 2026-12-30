@@ -84,6 +84,7 @@ E:\learn\e02-baidu-bridge\
 │   ├── 02_baidu_22_protocol.md           # 百度 22.2.1 AIDL、AES-GCM、JSON Schema 与离屏渲染协议
 │   ├── 03_dev_test_workflow.md           # Android 9 模拟器 / 小米平板 8 / 实车快测流程
 │   ├── 04_m25_thin_bridge_architecture.md # M2.5 薄 Hook + 独立 :bridge 中间层设计规范
+│   ├── 05_m3_cluster_lane_view_design.md # M3 仪表盘自绘车道线 (ClusterLaneView) 定稿规范
 │   └── assets/                           # 实车仪表 / 卡片参考图
 ├── core/                                 # 协议与桥接核心库（纯 JVM 单测全覆盖）
 │   ├── aidl / bean                       # 新版 IMapAutoAPIService/IMapAidlService + 旧版 62 方法 INaviautoAPIService
