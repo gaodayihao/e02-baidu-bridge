@@ -75,20 +75,32 @@ object E02NavMapper {
     }
 
     /**
-     * Maps Baidu 22.2.1 structured LaneItem (directionList with validType) to E02 MapLanesInfo icon ID.
-     * Baidu direction codes (typical): 1=straight, 2=left, 3=right, 4=u-turn.
-     * validType == 1 indicates recommended/bright direction.
+     * Maps Baidu 22.2.1 structured LaneItem (directionList + laneTypeInfo) to E02 MapLanesInfo icon ID.
+     * Verified against Baidu Constants.java:
+     * - LaneDirectionType: 0=NONE, 1=FRONT, 2=LEFT, 3=RIGHT, 4=BACK(u-turn), 5=LEFT_SLOPING,
+     *   6=RIGHT_SLOPING, 7=RIGHT_BACK
+     * - LaneValidType: 0=NORMAL(dark), 1=POSSIBLE(bright), 2=IMPOSSIBLE(dark)
+     * - LaneType: 2/3=BUS, 4=AVAILABLE(variable), 5=HOV, 6=TIDAL_TEXT, 7=TIDAL_FRONT, 8=TIDAL_AVAILABLE
      */
     fun mapLaneItemToE02LaneIcon(item: LaneItem): Int {
+        val anyBright = item.directionList.any { it.validType == 1 }
+        when (item.laneTypeInfo?.laneType) {
+            2, 3 -> return if (anyBright) 61 else 54
+            4 -> return 62
+            5 -> return if (anyBright) 101 else 102
+            6 -> return if (anyBright) 95 else 96
+            7 -> return if (anyBright) 97 else 98
+            8 -> return if (anyBright) 100 else 99
+        }
         if (item.directionList.isEmpty()) return 0
         var presentMask = 0
         var brightMask = 0
         for (dir in item.directionList) {
             val bit = when (dir.direction) {
                 1 -> DIR_STRAIGHT
-                2 -> DIR_LEFT
-                3 -> DIR_RIGHT
-                4, 5 -> DIR_UTURN
+                2, 5 -> DIR_LEFT
+                3, 6 -> DIR_RIGHT
+                4, 7 -> DIR_UTURN
                 else -> 0
             }
             if (bit != 0) {
@@ -98,12 +110,12 @@ object E02NavMapper {
                 }
             }
         }
-        val anyBright = brightMask != 0
+        val maskAnyBright = brightMask != 0
         return when (presentMask) {
-            DIR_STRAIGHT -> if (anyBright) 15 else 0
-            DIR_LEFT -> if (anyBright) 16 else 1
-            DIR_RIGHT -> if (anyBright) 18 else 3
-            DIR_UTURN -> if (anyBright) 20 else 5
+            DIR_STRAIGHT -> if (maskAnyBright) 15 else 0
+            DIR_LEFT -> if (maskAnyBright) 16 else 1
+            DIR_RIGHT -> if (maskAnyBright) 18 else 3
+            DIR_UTURN -> if (maskAnyBright) 20 else 5
             DIR_STRAIGHT or DIR_LEFT -> when {
                 brightMask == (DIR_STRAIGHT or DIR_LEFT) -> 17
                 brightMask == DIR_LEFT -> 31
@@ -141,7 +153,13 @@ object E02NavMapper {
                 brightMask == DIR_UTURN -> 44
                 else -> 11
             }
-            else -> if (anyBright) 15 else 0
+            DIR_RIGHT or DIR_UTURN -> when {
+                brightMask == (DIR_RIGHT or DIR_UTURN) -> 27
+                brightMask == DIR_RIGHT -> 74
+                brightMask == DIR_UTURN -> 75
+                else -> 50
+            }
+            else -> if (maskAnyBright) 15 else 0
         }
     }
 

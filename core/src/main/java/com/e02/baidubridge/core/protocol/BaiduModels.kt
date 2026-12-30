@@ -186,6 +186,7 @@ data class RemainInfo(
 data class LaneDirection(
     val direction: Int = 0,
     val validType: Int = 0,
+    val isRecommend: Boolean = false,
 )
 
 data class LaneTypeInfo(

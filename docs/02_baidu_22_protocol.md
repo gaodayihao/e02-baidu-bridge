@@ -193,6 +193,10 @@ interface IEventListener {
    ```
    > 注意：不再是旧版 `hudsdk` 的 9 位掩码字符串（如 `"010000000"`），而是结构化对象数组。
    > **实测 `status` 枚举**：`0 = SHOW`、`1 = UPDATE`、`2 = HIDE`（已在模拟器实时验证 `3/4/5/7` 车道推送；切勿把 `status == 0` 误判为隐藏）。
+   > **字节码核验的 `Constants.java` 车道枚举（2026-12-30）**：
+   > - `LaneValidType`（`LaneDirection.validType`）：`0 = LANE_VALID_NORMAL`（普通/暗色）、`1 = LANE_VALID_POSSIBLE`（可行/亮起）、`2 = LANE_VALID_IMPOSSIBLE`（不可通行/暗色，**不是**“非常推荐”）；`LaneDirection` 另有独立布尔字段 `isRecommend`。
+   > - `LaneDirectionType`（`LaneDirection.direction`）：`0 = NONE`、`1 = FRONT`（直行）、`2 = LEFT`（左转）、`3 = RIGHT`（右转）、`4 = BACK`（左掉头）、`5 = LEFT_SLOPING`（左前方斜行）、`6 = RIGHT_SLOPING`（右前方斜行）、`7 = RIGHT_BACK`（右掉头）。
+   > - `LaneType`（`LaneTypeInfo.laneType`）：`0 = NONE`、`1 = NORMAL`、`2 = BUS`、`3 = BUS_TEXT`、`4 = AVAILABLE`（可变车道）、`5 = HOV`、`6 = TIDAL_TEXT`、`7 = TIDAL_FRONT`、`8 = TIDAL_AVAILABLE`。
 
 6. **基础类型控制接口（`PrimitiveDataParser`）**
    - 如 `set_ttsopen`、`start_navi`、`zoom_map` 等，其 `APIRequest.data` 是 **纯字符串**（如 `"true"`、`"false"`、`"1"`），而非 JSON 对象。
