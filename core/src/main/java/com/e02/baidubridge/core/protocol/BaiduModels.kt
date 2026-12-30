@@ -38,6 +38,8 @@ object BaiduFunctions {
     const val GET_HCINFO = "get_hcinfo"
     const val SET_HCINFO = "set_hcinfo"
     const val GET_CURRENT_LOCATION = "get_current_location"
+    const val GET_ROUTE_TOTAL_DISTANCE = "get_route_total_distance"
+    const val GET_ROUTE_TOTAL_TIME = "get_route_total_time"
 
     // Search
     const val REQUEST_KEYWORD_SEARCH = "request_keyword_search"

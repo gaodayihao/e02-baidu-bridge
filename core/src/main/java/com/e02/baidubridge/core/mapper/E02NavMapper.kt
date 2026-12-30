@@ -206,6 +206,20 @@ object E02NavMapper {
         }
     }
 
+    /**
+     * Maps Baidu 22.2.1 Constants.MapMatchRoadLevel to E02 SpeedLimitInfo.ROAD_*.
+     */
+    fun mapBaiduRoadLevelToE02RoadType(roadLevel: Int): Int = when (roadLevel) {
+        0 -> 0 // ROAD_HIGH_SPEED
+        1 -> 6 // ROAD_EXPRESS
+        2 -> 1 // ROAD_NATION
+        3 -> 2 // ROAD_PROV
+        4 -> 3 // ROAD_COUNTY
+        5 -> 4 // ROAD_TOWN
+        7 -> 8 // ROAD_SECONDARY
+        else -> 9 // ROAD_NOMAL
+    }
+
     private val distanceNumberRegex = Regex("""(\d+(?:\.\d+)?)""")
 
     /**

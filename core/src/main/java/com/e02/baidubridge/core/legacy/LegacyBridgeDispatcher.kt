@@ -102,6 +102,9 @@ class LegacyBridgeDispatcher(
     @Volatile
     private var lastSpeedLimit: Int = 0
 
+    @Volatile
+    private var lastDestinationPoi: BaseSearchPoi? = null
+
     // ---- Lifecycle callbacks from BaiduLbsClient ----
 
     fun onBaiduConnected() {
@@ -285,6 +288,7 @@ class LegacyBridgeDispatcher(
             }
             ensureCoreListenersSubscribed("routePlan")
             runCatching {
+                lastDestinationPoi = route.end
                 val resp = gateway.routePlan(route)
                 logger("[CMD] route_plan end='${route.end.name}' vias=${route.vias.size} err=${resp.errorCode}")
                 onBringBaiduToForeground()
@@ -304,13 +308,19 @@ class LegacyBridgeDispatcher(
             }
             ensureCoreListenersSubscribed("naviRouteHc")
             runCatching {
+                val cached = favoriteCache.load(isCompany)
+                val live = if (cached == null) fetchHcPoi(isCompany) else null
+                if (live != null) {
+                    favoriteCache.save(isCompany, live)
+                }
+                lastDestinationPoi = cached ?: live
                 val resp = gateway.startNaviToHomeOrCompany(isCompany)
                 logger("[CMD] start_navi_to_homeorcompany(isCompany=$isCompany) err=${resp.errorCode}")
                 if (resp.errorCode != 0) {
-                    val cached = favoriteCache.load(isCompany)
-                    if (cached != null && cached.location != null) {
-                        val fbResp = gateway.routePlan(RoutePlanParams(end = cached))
-                        logger("[CMD] start_navi_to_homeorcompany fallback route_plan '${cached.name}' err=${fbResp.errorCode}")
+                    val fallbackTarget = lastDestinationPoi
+                    if (fallbackTarget != null && fallbackTarget.location != null) {
+                        val fbResp = gateway.routePlan(RoutePlanParams(end = fallbackTarget))
+                        logger("[CMD] start_navi_to_homeorcompany fallback route_plan '${fallbackTarget.name}' err=${fbResp.errorCode}")
                     }
                 }
                 onBringBaiduToForeground()
@@ -588,6 +598,37 @@ class LegacyBridgeDispatcher(
         sink.onMsgArrive(cmd, env.reqId, json)
     }
 
+    fun getRouteInfo(params: String?) {
+        val env = translator.parseEnvelope(params)
+        val cmd = env.cmd.ifEmpty { LegacyCmdConstants.CMD_GETROUTEINFO }
+        scheduler.executeAsync {
+            var totalDist = lastRemainInfo?.remainDistance ?: 0
+            var totalTime = lastRemainInfo?.remainTime ?: 0
+            if (gateway.isConnected) {
+                runCatching {
+                    val distResp = gateway.getRouteTotalDistance()
+                    if (distResp.errorCode == 0) {
+                        distResp.result?.trim()?.removeSurrounding("\"")?.toIntOrNull()?.let {
+                            if (it > 0) totalDist = it
+                        }
+                    }
+                }
+                runCatching {
+                    val timeResp = gateway.getRouteTotalTime()
+                    if (timeResp.errorCode == 0) {
+                        timeResp.result?.trim()?.removeSurrounding("\"")?.toIntOrNull()?.let {
+                            if (it > 0) totalTime = it
+                        }
+                    }
+                }
+            }
+            val dest = lastDestinationPoi
+            val json = translator.toRouteDetailInfoJson(dest, totalDist, totalTime)
+            logger("[CMD] getRouteInfo dist=$totalDist time=$totalTime dest='${dest?.name.orEmpty()}'")
+            sink.onMsgArrive(cmd, env.reqId, json)
+        }
+    }
+
     fun getLastLocation(params: String?) {
         val env = translator.parseEnvelope(params)
         val cmd = env.cmd.ifEmpty { LegacyCmdConstants.CMD_GETLASTLOCATIONINFO }
@@ -784,6 +825,7 @@ class LegacyBridgeDispatcher(
     private fun clearNavigationState(source: String, forcePush: Boolean = false) {
         lastTurnInfo = null
         lastRemainInfo = null
+        lastDestinationPoi = null
         if (isNavigating || forcePush) {
             isNavigating = false
             logger("[NAVI_STATE] navigating=false source=$source")

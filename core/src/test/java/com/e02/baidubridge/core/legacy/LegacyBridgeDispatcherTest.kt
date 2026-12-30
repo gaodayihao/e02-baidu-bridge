@@ -84,7 +84,12 @@ class LegacyBridgeDispatcherTest {
             return ApiResponse(errorCode = 0, result = id.toString())
         }
 
+        var routeTotalDistanceJson: String = "0"
+        var routeTotalTimeJson: String = "0"
+
         override fun getCurrentLocation(): ApiResponse = ApiResponse(errorCode = 0, result = locationJson)
+        override fun getRouteTotalDistance(): ApiResponse = ApiResponse(errorCode = 0, result = routeTotalDistanceJson)
+        override fun getRouteTotalTime(): ApiResponse = ApiResponse(errorCode = 0, result = routeTotalTimeJson)
 
         var stopNaviErrCode: Int = 0
 
@@ -546,5 +551,39 @@ class LegacyBridgeDispatcherTest {
         dispatcher.naviRouteHc("""{"type":0}""")
         assertTrue(gateway.calls.contains("hc_navi:false"))
         assertTrue(gateway.calls.contains("route_plan:我的家:0"))
+    }
+
+    @Test
+    fun getRouteInfo_returnsRouteDetailInfoWith1e5CoordsAndFallbacks() {
+        dispatcher.routePlan("""{"d_name":"香洲大道","d_lat":"22.27415","d_lng":"113.55515"}""")
+        gateway.routeTotalDistanceJson = "17200"
+        gateway.routeTotalTimeJson = "2700"
+        dispatcher.getRouteInfo("""{"reqId":"ri1","cmd":"cmd_getRouteInfo"}""")
+
+        val detail = gson.fromJson(sink.arrived.last().third, LegacyRouteDetailInfo::class.java)
+        assertEquals("cmd_getRouteInfo", sink.arrived.last().first)
+        assertEquals("ri1", sink.arrived.last().second)
+        assertEquals("香洲大道", detail.destName)
+        assertEquals(2227415, detail.destLat)
+        assertEquals(11355515, detail.destLng)
+        assertEquals(17200, detail.distance)
+        assertEquals(2700, detail.time)
+
+        // When total distance/time return 0, fall back to lastRemainInfo
+        gateway.routeTotalDistanceJson = "0"
+        gateway.routeTotalTimeJson = "0"
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(function = BaiduFunctions.ADD_ON_NAVI_STATUS_CHANGE_LISTENER, result = "1"),
+        )
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(
+                function = BaiduFunctions.ADD_ON_REMAIN_INFO_CHANGE_LISTENER,
+                result = """{"remainDistance":8500,"remainTime":900}""",
+            ),
+        )
+        dispatcher.getRouteInfo("""{"reqId":"ri2","cmd":"cmd_getRouteInfo"}""")
+        val fallback = gson.fromJson(sink.arrived.last().third, LegacyRouteDetailInfo::class.java)
+        assertEquals(8500, fallback.distance)
+        assertEquals(900, fallback.time)
     }
 }

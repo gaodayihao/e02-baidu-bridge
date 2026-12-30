@@ -337,7 +337,7 @@ class LegacyBaiduBridgeService : Service() {
 
         override fun getRouteInfo(params: String?) {
             enforceCallerAllowed("getRouteInfo")
-            dispatcher.handleUnhandled("getRouteInfo", params, isAsyncQuery = true)
+            dispatcher.getRouteInfo(params)
         }
 
         override fun getNaviTrafficCondition(params: String?) {

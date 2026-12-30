@@ -29,6 +29,8 @@ interface BaiduLbsGateway {
     fun alongRouteSearch(params: SearchParams): ApiResponse
     fun reverseGeoSearch(params: AntiGeoParam): ApiResponse
     fun getCurrentLocation(): ApiResponse
+    fun getRouteTotalDistance(): ApiResponse
+    fun getRouteTotalTime(): ApiResponse
 
     fun stopNavi(): ApiResponse
     fun selectRoute(params: SelectRouteParam): ApiResponse

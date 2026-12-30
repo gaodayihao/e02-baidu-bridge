@@ -32,6 +32,7 @@ object LegacyCmdConstants {
     const val CMD_GETFAVORITELIST = "cmd_getFavoriteList"
     const val CMD_ADDFAVORITEINFO = "cmd_addfavoriteInfo"
     const val CMD_GETGUIDEINFO = "cmd_getGuideInfo"
+    const val CMD_GETROUTEINFO = "cmd_getRouteInfo"
     const val CMD_GETLASTLOCATIONINFO = "cmd_getLastLocationInfo"
     const val CMD_ANTI_GEO = "cmd_antiGeo"
     const val CMD_GETALLHISTORYROUTES = "cmd_getAllHistoryRoutes"

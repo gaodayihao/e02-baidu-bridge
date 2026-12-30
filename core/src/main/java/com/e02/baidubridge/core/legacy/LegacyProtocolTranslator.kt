@@ -387,10 +387,29 @@ class LegacyProtocolTranslator(
         return gson.toJson(data)
     }
 
+    fun toRouteDetailInfoJson(
+        dest: BaseSearchPoi?,
+        totalDistance: Int,
+        totalTime: Int,
+    ): String {
+        val destPt = toLegacyPointE5(dest?.location)
+        val info = LegacyRouteDetailInfo(
+            index = 0,
+            distance = totalDistance,
+            time = totalTime,
+            destName = dest?.name.orEmpty(),
+            destAddr = dest?.address.orEmpty(),
+            destLat = destPt.mLatitudeE6,
+            destLng = destPt.mLongitudeE6,
+        )
+        return gson.toJson(info)
+    }
+
     // ---- Custom lossless telemetry push builders ----
 
     fun toBridgeTbtPushJson(turn: TurnInfo?, remain: RemainInfo?): String {
         val turnId = turn?.let { E02NavMapper.mapTurnKindToE02TurnId(it.turnKind, it.isStraight) } ?: 0
+        val roadType = turn?.let { E02NavMapper.mapBaiduRoadLevelToE02RoadType(it.roadLevel) } ?: 9
         val push = BridgeTbtPush(
             turnId = turnId,
             nextTurnDistance = turn?.remainDistance ?: 0,
@@ -398,6 +417,7 @@ class LegacyProtocolTranslator(
             remainTime = remain?.remainTime ?: 0,
             curRoadName = turn?.roadName.orEmpty(),
             nextRoadName = turn?.nextRoadName.orEmpty(),
+            roadType = roadType,
         )
         return gson.toJson(push)
     }

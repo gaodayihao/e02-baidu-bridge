@@ -81,6 +81,20 @@ data class LegacyGuideInfoData(
     val segRemainTime: Int = 0,
 )
 
+data class LegacyRouteDetailInfo(
+    val index: Int = 0,
+    val distance: Int = 0,
+    val time: Int = 0,
+    val startName: String = "",
+    val startAddr: String = "",
+    val startLat: Int = 0,
+    val startLng: Int = 0,
+    val destName: String = "",
+    val destAddr: String = "",
+    val destLat: Int = 0,
+    val destLng: Int = 0,
+)
+
 data class BridgeTbtPush(
     val turnId: Int = 0,
     val nextTurnDistance: Int = 0,
@@ -88,6 +102,7 @@ data class BridgeTbtPush(
     val remainTime: Int = 0,
     val curRoadName: String = "",
     val nextRoadName: String = "",
+    val roadType: Int = 9,
 )
 
 data class BridgeSpeedPush(

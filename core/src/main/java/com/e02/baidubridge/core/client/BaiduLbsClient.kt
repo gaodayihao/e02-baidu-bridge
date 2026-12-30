@@ -193,6 +193,14 @@ class BaiduLbsClient(
         codec.buildRequest(BaiduFunctions.GET_CURRENT_LOCATION, clientPid),
     )
 
+    override fun getRouteTotalDistance(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.GET_ROUTE_TOTAL_DISTANCE, clientPid),
+    )
+
+    override fun getRouteTotalTime(): ApiResponse = sendRaw(
+        codec.buildRequest(BaiduFunctions.GET_ROUTE_TOTAL_TIME, clientPid),
+    )
+
     override fun stopNavi(): ApiResponse = sendRaw(
         codec.buildRequest(BaiduFunctions.STOP_NAVI, clientPid),
     )

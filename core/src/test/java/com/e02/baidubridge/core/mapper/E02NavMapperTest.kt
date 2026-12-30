@@ -116,6 +116,19 @@ class E02NavMapperTest {
     }
 
     @Test
+    fun mapsBaiduRoadLevelToE02RoadType() {
+        assertEquals(0, E02NavMapper.mapBaiduRoadLevelToE02RoadType(0)) // HIGH_SPEED
+        assertEquals(6, E02NavMapper.mapBaiduRoadLevelToE02RoadType(1)) // EXPRESS
+        assertEquals(1, E02NavMapper.mapBaiduRoadLevelToE02RoadType(2)) // NATION
+        assertEquals(2, E02NavMapper.mapBaiduRoadLevelToE02RoadType(3)) // PROV
+        assertEquals(3, E02NavMapper.mapBaiduRoadLevelToE02RoadType(4)) // COUNTY
+        assertEquals(4, E02NavMapper.mapBaiduRoadLevelToE02RoadType(5)) // TOWN
+        assertEquals(8, E02NavMapper.mapBaiduRoadLevelToE02RoadType(7)) // SECONDARY
+        assertEquals(9, E02NavMapper.mapBaiduRoadLevelToE02RoadType(6)) // OTHER -> NOMAL
+        assertEquals(9, E02NavMapper.mapBaiduRoadLevelToE02RoadType(-1)) // INVALID -> NOMAL
+    }
+
+    @Test
     fun parsesBaiduDistanceStringsToMeters() {
         assertEquals(29100, E02NavMapper.parseBaiduDistanceToMeters("29.1公里"))
         assertEquals(1500, E02NavMapper.parseBaiduDistanceToMeters("1.5km"))

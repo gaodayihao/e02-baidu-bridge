@@ -32,11 +32,15 @@ object XsfNaviHook {
     private const val EVT_SPEED_LIMIT = 2001
     private const val EVT_LANE_INFO = 2009
     private const val EVT_DEFAULT_MAP = 2104
+    private const val EVT_SPEED_LIMIT_CLIENT = 5002
 
     private const val BRIDGE_PKG = BridgeConfig.MODULE_PACKAGE
     private const val BRIDGE_SERVICE_CLS = "com.e02.baidubridge.lsposed.service.LegacyBaiduBridgeService"
 
     private val reqSeq = AtomicInteger(1)
+
+    @Volatile
+    private var lastSentRoadKey: String = ""
 
     private val bypassedNotifications = mapOf(
         "cmd_enterMap" to "enterMap",
@@ -315,15 +319,23 @@ object XsfNaviHook {
             val obj = JSONObject(json)
             val cls = XposedHelpers.findClass("ecarx.naviservice.map.entity.MapGuideInfo", cl)
             val guide = XposedHelpers.newInstance(cls, VENDOR_BAIDU)
+            val curRoadName = obj.optString("curRoadName", "")
+            val roadType = obj.optInt("roadType", 9)
             XposedHelpers.callMethod(guide, "setGuideType", 0)
             XposedHelpers.callMethod(guide, "setCustomTBTEnabled", false)
+            XposedHelpers.callMethod(guide, "setRoadType", roadType)
             XposedHelpers.callMethod(guide, "setTurnId", obj.optInt("turnId", 0))
             XposedHelpers.callMethod(guide, "setNextTurnDistance", obj.optInt("nextTurnDistance", 0))
             XposedHelpers.callMethod(guide, "setRemainDistance", obj.optInt("remainDistance", 0))
             XposedHelpers.callMethod(guide, "setRemainTime", obj.optInt("remainTime", 0))
-            XposedHelpers.callMethod(guide, "setCurRoadName", obj.optString("curRoadName", ""))
+            XposedHelpers.callMethod(guide, "setCurRoadName", curRoadName)
             XposedHelpers.callMethod(guide, "setNextRoadName", obj.optString("nextRoadName", ""))
             postBusEvent(cl, EVT_GUIDE_INFO, guide)
+            val roadKey = "$curRoadName#$roadType"
+            if (roadKey != lastSentRoadKey) {
+                lastSentRoadKey = roadKey
+                postRoadInfoSpeedLimit(cl, curRoadName, roadType)
+            }
         }.onFailure {
             BridgeLogger.log(SCOPE, "forwardTbt failed: ${it.message}")
         }
@@ -332,12 +344,52 @@ object XsfNaviHook {
     private fun forwardSpeedLimit(cl: ClassLoader, json: String) {
         runCatching {
             val obj = JSONObject(json)
+            val speedLimit = obj.optInt("speedLimit", 0)
             val cls = XposedHelpers.findClass("com.ecarx.lbsnavilib.widget.entity.MapSpeedLimitInfo", cl)
             val entity = XposedHelpers.newInstance(cls, VENDOR_BAIDU)
-            XposedHelpers.callMethod(entity, "setSpeedLimit", obj.optInt("speedLimit", 0))
+            XposedHelpers.callMethod(entity, "setSpeedLimit", speedLimit)
             postBusEvent(cl, EVT_SPEED_LIMIT, entity)
+            if (speedLimit > 0) {
+                postElecSpeedLimit(cl, speedLimit)
+            }
         }.onFailure {
             BridgeLogger.log(SCOPE, "forwardSpeedLimit failed: ${it.message}")
+        }
+    }
+
+    /**
+     * Feed NaviDashboardManager.a(SpeedLimitInfo) -> ISpeed.setSpeedLimitingInfo(1073741827, ...)
+     * so cluster/VCU receives current road class & name (required by HEV smart energy management).
+     */
+    private fun postRoadInfoSpeedLimit(cl: ClassLoader, roadName: String, roadType: Int) {
+        runCatching {
+            val infoCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo", cl)
+            val roadInfoCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo\$RoadInfo", cl)
+            val info = XposedHelpers.newInstance(infoCls)
+            XposedHelpers.callMethod(info, "setMapVendor", VENDOR_BAIDU)
+            val roadInfo = XposedHelpers.newInstance(roadInfoCls, info, roadName, roadType)
+            XposedHelpers.callMethod(info, "setRoadInfo", roadInfo)
+            postBusEvent(cl, EVT_SPEED_LIMIT_CLIENT, info)
+        }.onFailure {
+            BridgeLogger.log(SCOPE, "postRoadInfoSpeedLimit failed: ${it.message}")
+        }
+    }
+
+    /**
+     * Feed NaviDashboardManager.a(SpeedLimitInfo) -> ISpeed.setSpeedLimitingInfo(1073741826, ...)
+     * so cluster speed limit sign & VCU receive live speed limit value.
+     */
+    private fun postElecSpeedLimit(cl: ClassLoader, speedLimit: Int) {
+        runCatching {
+            val infoCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo", cl)
+            val elecCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo\$ElecLimitingInfo", cl)
+            val info = XposedHelpers.newInstance(infoCls)
+            XposedHelpers.callMethod(info, "setMapVendor", VENDOR_BAIDU)
+            val elec = XposedHelpers.newInstance(elecCls, info, 0.0, 0.0, 0, speedLimit)
+            XposedHelpers.callMethod(info, "setElecLimitingInfo", elec)
+            postBusEvent(cl, EVT_SPEED_LIMIT_CLIENT, info)
+        }.onFailure {
+            BridgeLogger.log(SCOPE, "postElecSpeedLimit failed: ${it.message}")
         }
     }
 
