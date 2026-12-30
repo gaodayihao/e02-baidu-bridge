@@ -4,6 +4,7 @@ import android.app.AndroidAppHelper
 import com.e02.baidubridge.lsposed.config.BridgeConfig
 import com.e02.baidubridge.lsposed.config.BridgeLogger
 import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.util.concurrent.ConcurrentHashMap
@@ -13,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
  * 1. Allow trusted E02 bridge callers through LbsPackageValidator without repacking Baidu APK.
  * 2. Enable native dynamic zoom (setMapAutoLevelStatus(true)) on drawCoDriveMap (yx.c)
  *    when BridgeConfig.dynamicZoomMode == "auto".
+ * 3. Gate BNHudEnlargeImpl offscreen junction view creation under dual CoDrive mode.
+ * 4. Disable Baidu built-in SpeechEventManager.startWakeUp so native Xiaoka voice stays responsive.
  */
 object BaiduHook {
 
@@ -22,12 +25,18 @@ object BaiduHook {
         "com.e02.baidubridge.mockhost",
     )
     private val loggedAllowedCallers = ConcurrentHashMap.newKeySet<String>()
+    private val loggedWakeupBlocked = ConcurrentHashMap.newKeySet<String>()
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
-        BridgeLogger.log("BaiduHook", "installing BaiduHook in ${lpparam.processName}")
-        hookPackageValidator(lpparam.classLoader)
-        hookCoDriveAutoLevel(lpparam.classLoader)
-        hookHudEnlargeGate(lpparam.classLoader)
+        val processName = lpparam.processName
+        BridgeLogger.log("BaiduHook", "installing BaiduHook in $processName")
+        val isVoiceProcess = processName.endsWith(":MapVoiceProcess")
+        if (!isVoiceProcess) {
+            hookPackageValidator(lpparam.classLoader)
+            hookCoDriveAutoLevel(lpparam.classLoader)
+            hookHudEnlargeGate(lpparam.classLoader)
+        }
+        hookDisableBaiduWakeup(lpparam.classLoader, processName)
     }
 
     private fun hookPackageValidator(classLoader: ClassLoader) {
@@ -139,6 +148,40 @@ object BaiduHook {
             BridgeLogger.log("BaiduHook", "HOOK OK: jy.a.isHudOffscreenUsed()")
         }.onFailure {
             BridgeLogger.log("BaiduHook", "HOOK FAIL: jy.a.isHudOffscreenUsed(): ${it.message}")
+        }
+    }
+
+    /**
+     * Block Baidu's built-in wake-word listener (SpeechEventManager.startWakeUp) so it does not
+     * hold AudioRecord / conflict with the vehicle's native Xiaoka voice assistant.
+     * SpeechEventManager.startAsr is intentionally untouched so manual mic tap still works.
+     */
+    private fun hookDisableBaiduWakeup(classLoader: ClassLoader, processName: String) {
+        runCatching {
+            val speechClass = XposedHelpers.findClass(
+                "com.baidu.speech.SpeechEventManager",
+                classLoader,
+            )
+            XposedBridge.hookAllMethods(
+                speechClass,
+                "startWakeUp",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (BridgeConfig.isBaiduModeInHook()) {
+                            if (loggedWakeupBlocked.add(processName)) {
+                                BridgeLogger.log(
+                                    "BaiduHook",
+                                    "blocked SpeechEventManager.startWakeUp in $processName to preserve native Xiaoka voice",
+                                )
+                            }
+                            param.result = null
+                        }
+                    }
+                },
+            )
+            BridgeLogger.log("BaiduHook", "HOOK OK: SpeechEventManager.startWakeUp ($processName)")
+        }.onFailure {
+            BridgeLogger.log("BaiduHook", "HOOK FAIL: SpeechEventManager.startWakeUp ($processName): ${it.message}")
         }
     }
 

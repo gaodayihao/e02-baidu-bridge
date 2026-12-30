@@ -90,6 +90,10 @@ class BaiduLbsClient(
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             workKeyBase64 = null
+            if (isBound) {
+                isBound = false
+                runCatching { context.unbindService(this) }
+            }
             Log.w(TAG, "LBSApiService disconnected")
             callback?.onDisconnected()
         }

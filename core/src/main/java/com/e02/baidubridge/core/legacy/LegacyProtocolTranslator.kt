@@ -379,9 +379,9 @@ class LegacyProtocolTranslator(
             roadType = turn?.roadLevel?.toString().orEmpty(),
             curRoadName = turn?.roadName.orEmpty(),
             nextRoadName = turn?.nextRoadName.orEmpty(),
-            routeRemainDistance = (remain?.remainDistance ?: turn?.remainDistance ?: 0).toString(),
+            routeRemainDistance = (remain?.remainDistance ?: 0).toString(),
             routeRemainTime = (remain?.remainTime ?: 0).toString(),
-            segRemainDistance = turn?.distanceToNextTurn ?: 0,
+            segRemainDistance = turn?.remainDistance ?: 0,
             segRemainTime = 0,
         )
         return gson.toJson(data)
@@ -393,8 +393,8 @@ class LegacyProtocolTranslator(
         val turnId = turn?.let { E02NavMapper.mapTurnKindToE02TurnId(it.turnKind, it.isStraight) } ?: 0
         val push = BridgeTbtPush(
             turnId = turnId,
-            nextTurnDistance = turn?.distanceToNextTurn ?: 0,
-            remainDistance = remain?.remainDistance ?: turn?.remainDistance ?: 0,
+            nextTurnDistance = turn?.remainDistance ?: 0,
+            remainDistance = remain?.remainDistance ?: 0,
             remainTime = remain?.remainTime ?: 0,
             curRoadName = turn?.roadName.orEmpty(),
             nextRoadName = turn?.nextRoadName.orEmpty(),
@@ -446,10 +446,24 @@ class LegacyProtocolTranslator(
             8 -> "turn_left_front"
             9 -> "turn_ring"
             10 -> "turn_ring_out"
-            18 -> "turn_start"
-            19 -> "turn_dest"
-            20, 21, 22, 23 -> "turn_via"
-            26 -> "turn_tollgate"
+            11 -> "turn_left_side"
+            12 -> "turn_right_side"
+            13 -> "turn_left_side_main"
+            14 -> "turn_branch_left"
+            15 -> "turn_right_side_main"
+            16 -> "turn_branch_right"
+            17 -> "turn_branch_center"
+            18 -> "turn_left_side_ic"
+            19 -> "turn_right_side_ic"
+            20 -> "turn_branch_left"
+            21 -> "turn_branch_right"
+            22 -> "turn_branch_center"
+            23 -> "turn_start"
+            24 -> "turn_dest"
+            25, 26, 27, 28 -> "turn_via_1"
+            29 -> "turn_inferry"
+            30 -> "turn_outferry"
+            31 -> "turn_tollgate"
             else -> "turn_front"
         }
     }

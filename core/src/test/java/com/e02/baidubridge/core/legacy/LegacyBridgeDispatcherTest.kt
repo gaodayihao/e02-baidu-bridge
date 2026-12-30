@@ -86,9 +86,11 @@ class LegacyBridgeDispatcherTest {
 
         override fun getCurrentLocation(): ApiResponse = ApiResponse(errorCode = 0, result = locationJson)
 
+        var stopNaviErrCode: Int = 0
+
         override fun stopNavi(): ApiResponse {
             calls.add("stop_navi")
-            return ApiResponse(errorCode = 0)
+            return ApiResponse(errorCode = stopNaviErrCode)
         }
 
         override fun selectRoute(params: SelectRouteParam): ApiResponse {
@@ -312,9 +314,83 @@ class LegacyBridgeDispatcherTest {
         dispatcher.stopNavigation("{}")
         assertTrue(gateway.calls.contains("stop_navi"))
         assertFalse(dispatcher.isNavigating)
-        assertTrue(sink.pushed.last().let {
+        assertTrue(sink.pushed.any {
             it.first == LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH && it.second == """{"isInNavi":false}"""
         })
+        assertEquals(
+            LegacyCmdConstants.TOPIC_BRIDGE_LANE to """{"enabled":false,"lanes":[]}""",
+            sink.pushed.last(),
+        )
+    }
+
+    @Test
+    fun stopNavigation_err8InvalidState_clearsAndPushesStoppedState() {
+        gateway.stopNaviErrCode = LegacyBridgeDispatcher.ERR_INVALID_STATE
+        dispatcher.stopNavigation("{}")
+        assertTrue(gateway.calls.contains("stop_navi"))
+        assertFalse(dispatcher.isNavigating)
+        assertTrue(sink.pushed.any {
+            it.first == LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH && it.second == """{"isInNavi":false}"""
+        })
+        assertTrue(sink.pushed.any {
+            it.first == LegacyCmdConstants.TOPIC_BRIDGE_LANE && it.second == """{"enabled":false,"lanes":[]}"""
+        })
+    }
+
+    @Test
+    fun staleTurnRemainLane_droppedWhenNotNavigating_andClearedOnNaviExit() {
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(
+                function = BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER,
+                result = """[{"turnKind":7,"roadName":"Old","nextRoadName":"Stale","distanceToNextTurn":500,"remainDistance":123}]""",
+            ),
+        )
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(
+                function = BaiduFunctions.ADD_ON_REMAIN_INFO_CHANGE_LISTENER,
+                result = """{"remainDistance":5000,"remainTime":300}""",
+            ),
+        )
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(
+                function = BaiduFunctions.ADD_ON_LANE_INFO_CHANGE_LISTENER,
+                result = """{"status":0,"laneInfo":{"itemList":[{"directionList":[{"direction":1,"validType":1}]}]}}""",
+            ),
+        )
+        assertFalse(dispatcher.isNavigating)
+        assertTrue(sink.pushed.none { it.first == LegacyCmdConstants.TOPIC_BRIDGE_TBT })
+        assertTrue(sink.pushed.none { it.first == LegacyCmdConstants.TOPIC_BRIDGE_LANE })
+
+        // Enter navi, receive turn info, then exit via navi_status=0
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(function = BaiduFunctions.ADD_ON_NAVI_STATUS_CHANGE_LISTENER, result = "1"),
+        )
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(
+                function = BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER,
+                result = """[{"turnKind":7,"roadName":"A","nextRoadName":"B","distanceToNextTurn":587,"remainDistance":782}]""",
+            ),
+        )
+        assertTrue(sink.pushed.any { it.first == LegacyCmdConstants.TOPIC_BRIDGE_TBT && it.second.contains(""""nextTurnDistance":782""") })
+
+        sink.pushed.clear()
+        dispatcher.onBaiduAsyncEvent(
+            ApiResponse(function = BaiduFunctions.ADD_ON_NAVI_STATUS_CHANGE_LISTENER, result = "0"),
+        )
+        assertFalse(dispatcher.isNavigating)
+        assertEquals(
+            listOf(
+                LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH to """{"isInNavi":false}""",
+                LegacyCmdConstants.TOPIC_BRIDGE_LANE to """{"enabled":false,"lanes":[]}""",
+            ),
+            sink.pushed,
+        )
+
+        // Cached turn/remain must be wiped
+        dispatcher.getGuideInfo("""{"reqId":"g0","cmd":"cmd_getGuideInfo"}""")
+        val guide = gson.fromJson(sink.arrived.last().third, LegacyGuideInfoData::class.java)
+        assertEquals(0, guide.segRemainDistance)
+        assertEquals("0", guide.routeRemainDistance)
     }
 
     @Test
@@ -346,9 +422,12 @@ class LegacyBridgeDispatcherTest {
     @Test
     fun telemetryEvents_pushLosslessTopics() {
         dispatcher.onBaiduAsyncEvent(
+            ApiResponse(function = BaiduFunctions.ADD_ON_NAVI_STATUS_CHANGE_LISTENER, result = "1"),
+        )
+        dispatcher.onBaiduAsyncEvent(
             ApiResponse(
                 function = BaiduFunctions.ADD_ON_TURN_INFO_CHANGE_LISTENER,
-                result = """[{"turnKind":7,"roadName":"A","nextRoadName":"B","distanceToNextTurn":99}]""",
+                result = """[{"turnKind":7,"roadName":"A","nextRoadName":"B","distanceToNextTurn":587,"remainDistance":99}]""",
             ),
         )
         dispatcher.onBaiduAsyncEvent(

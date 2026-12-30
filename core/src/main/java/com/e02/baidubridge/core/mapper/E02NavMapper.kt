@@ -12,7 +12,7 @@ import com.e02.baidubridge.core.protocol.LaneItem
  */
 object E02NavMapper {
 
-    // E02 TurnId target values (from b.f4642a)
+    // E02 TurnId target values (from ecarx.naviservice.map.baidu.b.f4642a)
     const val E02_TURN_START = 101
     const val E02_TURN_LEFT = 102
     const val E02_TURN_RIGHT = 103
@@ -28,11 +28,29 @@ object E02NavMapper {
     const val E02_TURN_TOLLGATE = 114
     const val E02_TURN_DEST = 115
     const val E02_TURN_ALONG_STRAIGHT = 120
+    const val E02_TURN_RING_LEFT = 141
+    const val E02_TURN_RING_RIGHT = 142
+    const val E02_TURN_RING_BACK = 143
+    const val E02_TURN_LEFT_SIDE = 147
+    const val E02_TURN_RIGHT_SIDE = 148
+    const val E02_TURN_LEFT_SIDE_MAIN = 149
+    const val E02_TURN_RIGHT_SIDE_MAIN = 150
     const val E02_TURN_LEFT_SIDE_IC = 155
     const val E02_TURN_RIGHT_SIDE_IC = 156
     const val E02_TURN_BRANCH_LEFT = 157
     const val E02_TURN_BRANCH_CENTER = 158
+    const val E02_TURN_BRANCH_RIGHT = 159
     const val E02_TURN_BRANCH_LEFT_STRAIGHT = 160
+    const val E02_TURN_BRANCH_RIGHT_STRAIGHT = 161
+    const val E02_TURN_LF_2BRANCH_LEFT = 171
+    const val E02_TURN_LF_2BRANCH_RIGHT = 172
+    const val E02_TURN_RF_2BRANCH_LEFT = 176
+    const val E02_TURN_RF_2BRANCH_RIGHT = 177
+    const val E02_TURN_FERRY = 184
+    const val E02_TURN_RING_LEFT_BACK = 185
+    const val E02_TURN_RING_LEFT_FRONT = 186
+    const val E02_TURN_RING_RIGHT_BACK = 187
+    const val E02_TURN_RING_RIGHT_FRONT = 188
 
     // Bit flags for combining Baidu LaneDirection values into E02 lane icon IDs
     private const val DIR_STRAIGHT = 1
@@ -41,7 +59,7 @@ object E02NavMapper {
     private const val DIR_UTURN = 8
 
     /**
-     * Maps Baidu 22.2.1 TurnInfo.turnKind (int) to E02 TurnId.
+     * Maps Baidu 22.2.1 Constants.TurnKind (1..82) strictly to E02 TurnId (b.f4642a).
      */
     fun mapTurnKindToE02TurnId(turnKind: Int, isStraight: Boolean = false): Int {
         if (isStraight) return E02_TURN_ALONG_STRAIGHT
@@ -56,20 +74,45 @@ object E02NavMapper {
             8 -> E02_TURN_LEFT_FRONT
             9 -> E02_TURN_RING
             10 -> E02_TURN_RING_OUT
-            11 -> E02_TURN_LEFT_SIDE_IC
-            12 -> E02_TURN_RIGHT_SIDE_IC
-            13 -> E02_TURN_BRANCH_LEFT_STRAIGHT
-            14 -> E02_TURN_RIGHT_FRONT
-            15 -> E02_TURN_BRANCH_CENTER
-            16 -> E02_TURN_BRANCH_LEFT
-            17 -> E02_TURN_RIGHT_FRONT
-            18 -> E02_TURN_START
-            19 -> E02_TURN_DEST
-            20, 21, 22, 23 -> E02_TURN_VIA
-            26 -> E02_TURN_TOLLGATE
-            50 -> E02_TURN_ALONG_STRAIGHT
-            78 -> E02_TURN_RIGHT_FRONT
-            96 -> E02_TURN_FRONT
+            11 -> E02_TURN_LEFT_SIDE
+            12 -> E02_TURN_RIGHT_SIDE
+            13 -> E02_TURN_LEFT_SIDE_MAIN
+            14 -> E02_TURN_BRANCH_LEFT
+            15 -> E02_TURN_RIGHT_SIDE_MAIN
+            16 -> E02_TURN_BRANCH_RIGHT
+            17 -> E02_TURN_BRANCH_CENTER
+            18 -> E02_TURN_LEFT_SIDE_IC
+            19 -> E02_TURN_RIGHT_SIDE_IC
+            20, 39 -> E02_TURN_BRANCH_LEFT
+            21, 41 -> E02_TURN_BRANCH_RIGHT
+            22, 40 -> E02_TURN_BRANCH_CENTER
+            23 -> E02_TURN_START
+            24 -> E02_TURN_DEST
+            25, 26, 27, 28 -> E02_TURN_VIA
+            29, 30 -> E02_TURN_FERRY
+            31 -> E02_TURN_TOLLGATE
+            32, 34, 36, 42 -> E02_TURN_BRANCH_LEFT_STRAIGHT
+            33, 35, 38, 44 -> E02_TURN_BRANCH_RIGHT_STRAIGHT
+            37, 43 -> E02_TURN_BRANCH_CENTER
+            45, 47, 78, 80 -> E02_TURN_BRANCH_LEFT_STRAIGHT
+            46, 49, 79, 81 -> E02_TURN_BRANCH_RIGHT_STRAIGHT
+            48, 82 -> E02_TURN_BRANCH_CENTER
+            50, 51, 52, 53, 54 -> E02_TURN_LEFT
+            55, 56, 57, 58, 59 -> E02_TURN_RIGHT
+            60 -> E02_TURN_LF_2BRANCH_LEFT
+            61 -> E02_TURN_LF_2BRANCH_RIGHT
+            62 -> E02_TURN_RF_2BRANCH_LEFT
+            63 -> E02_TURN_RF_2BRANCH_RIGHT
+            64, 65, 66, 67, 68 -> E02_TURN_BACK
+            69 -> E02_TURN_RING_OUT
+            70 -> E02_TURN_RING_RIGHT_FRONT
+            71 -> E02_TURN_RING_RIGHT
+            72 -> E02_TURN_RING_RIGHT_BACK
+            73 -> E02_TURN_RING_BACK
+            74 -> E02_TURN_RING_LEFT_BACK
+            75 -> E02_TURN_RING_LEFT
+            76 -> E02_TURN_RING_LEFT_FRONT
+            77 -> E02_TURN_ALONG_STRAIGHT
             else -> E02_TURN_FRONT
         }
     }

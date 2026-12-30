@@ -198,7 +198,7 @@ class LegacyProtocolTranslatorTest {
             roadName = "江南大道",
             nextRoadName = "时代大道",
             distanceToNextTurn = 350,
-            remainDistance = 4200,
+            remainDistance = 782,
         )
         val remain = RemainInfo(remainDistance = 4100, remainTime = 600)
         val json = translator.toGuideInfoDataJson(turn, remain)
@@ -206,24 +206,40 @@ class LegacyProtocolTranslatorTest {
         assertEquals("turn_left", data.turnId)
         assertEquals("4100", data.routeRemainDistance)
         assertEquals("600", data.routeRemainTime)
-        assertEquals(350, data.segRemainDistance)
+        assertEquals(782, data.segRemainDistance)
         assertEquals("江南大道", data.curRoadName)
         assertEquals("时代大道", data.nextRoadName)
+
+        // When remain is null, routeRemainDistance must be "0" (not turn.remainDistance)
+        val noRemain = gson.fromJson(translator.toGuideInfoDataJson(turn, null), LegacyGuideInfoData::class.java)
+        assertEquals("0", noRemain.routeRemainDistance)
+        assertEquals(782, noRemain.segRemainDistance)
     }
 
     @Test
     fun telemetryPushes_matchLosslessBridgeSchemas() {
         val tbt = gson.fromJson(
             translator.toBridgeTbtPushJson(
-                TurnInfo(turnKind = 7, roadName = "A路", nextRoadName = "B路", distanceToNextTurn = 120),
+                TurnInfo(turnKind = 7, roadName = "A路", nextRoadName = "B路", distanceToNextTurn = 587, remainDistance = 782),
                 RemainInfo(remainDistance = 3000, remainTime = 450),
             ),
             BridgeTbtPush::class.java,
         )
         assertEquals(E02NavMapper.E02_TURN_LEFT, tbt.turnId)
-        assertEquals(120, tbt.nextTurnDistance)
+        assertEquals(782, tbt.nextTurnDistance)
         assertEquals(3000, tbt.remainDistance)
         assertEquals(450, tbt.remainTime)
+
+        val tbtNoRemain = gson.fromJson(
+            translator.toBridgeTbtPushJson(
+                TurnInfo(turnKind = 19, roadName = "A路", nextRoadName = "B路", distanceToNextTurn = 587, remainDistance = 782),
+                null,
+            ),
+            BridgeTbtPush::class.java,
+        )
+        assertEquals(E02NavMapper.E02_TURN_RIGHT_SIDE_IC, tbtNoRemain.turnId)
+        assertEquals(782, tbtNoRemain.nextTurnDistance)
+        assertEquals(0, tbtNoRemain.remainDistance)
 
         val speed = gson.fromJson(translator.toBridgeSpeedPushJson(60), BridgeSpeedPush::class.java)
         assertEquals(60, speed.speedLimit)

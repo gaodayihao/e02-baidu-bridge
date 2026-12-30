@@ -530,12 +530,14 @@ class LegacyBaiduBridgeService : Service() {
         lbsClient.setCallback(object : BaiduLbsClient.Callback {
             override fun onConnected(workKeyBase64: String) {
                 isConnecting = false
+                taskScheduler.cancel(KEY_CONNECT_TIMEOUT)
                 BridgeLogger.log(SCOPE, "LBSApiService connected keyLen=${workKeyBase64.length}")
                 dispatcher.onBaiduConnected()
             }
 
             override fun onDisconnected() {
                 isConnecting = false
+                taskScheduler.cancel(KEY_CONNECT_TIMEOUT)
                 BridgeLogger.log(SCOPE, "LBSApiService disconnected")
                 dispatcher.onBaiduDisconnected()
             }
@@ -546,6 +548,7 @@ class LegacyBaiduBridgeService : Service() {
 
             override fun onError(message: String, cause: Throwable?) {
                 isConnecting = false
+                taskScheduler.cancel(KEY_CONNECT_TIMEOUT)
                 BridgeLogger.log(SCOPE, "LBSApiService error: $message (${cause?.message})")
             }
         })
@@ -591,6 +594,12 @@ class LegacyBaiduBridgeService : Service() {
         if (!::lbsClient.isInitialized) return
         if (lbsClient.isConnected || isConnecting) return
         isConnecting = true
+        taskScheduler.postDelayed(KEY_CONNECT_TIMEOUT, CONNECT_TIMEOUT_MS) {
+            if (isConnecting && !lbsClient.isConnected) {
+                isConnecting = false
+                BridgeLogger.log(SCOPE, "ensureBaiduConnected timed out after ${CONNECT_TIMEOUT_MS}ms; resetting isConnecting")
+            }
+        }
         taskScheduler.executeAsync {
             runCatching {
                 BaiduLbsClient.startColdBootService(applicationContext)
@@ -603,6 +612,7 @@ class LegacyBaiduBridgeService : Service() {
             }
             if (!bound) {
                 isConnecting = false
+                taskScheduler.cancel(KEY_CONNECT_TIMEOUT)
             }
             BridgeLogger.log(SCOPE, "ensureBaiduConnected bind=$bound")
         }
@@ -640,5 +650,7 @@ class LegacyBaiduBridgeService : Service() {
         private const val SCOPE = "BridgeService"
         private const val PKG_XSF_NAVISERVICE = "ecarx.naviservice"
         private const val PKG_MOCK_HOST = "com.e02.baidubridge.mockhost"
+        private const val KEY_CONNECT_TIMEOUT = "lbs_connect_timeout"
+        private const val CONNECT_TIMEOUT_MS = 5_000L
     }
 }

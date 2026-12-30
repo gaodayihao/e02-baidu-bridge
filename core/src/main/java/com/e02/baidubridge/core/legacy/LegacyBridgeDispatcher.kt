@@ -119,10 +119,7 @@ class LegacyBridgeDispatcher(
         pendingKeywordOrNearby.clear()
         pendingAlongRoute.clear()
         pendingReverseGeo.clear()
-        if (isNavigating) {
-            isNavigating = false
-            sink.onPushMsg(LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH, """{"isInNavi":false}""")
-        }
+        clearNavigationState("disconnected")
         sink.onPushMsg(LegacyCmdConstants.CMD_INOUTMAP, """{"result":false}""")
         logger("[LBS] disconnected")
     }
@@ -336,9 +333,8 @@ class LegacyBridgeDispatcher(
             runCatching {
                 val resp = gateway.stopNavi()
                 logger("[CMD] stop_navi err=${resp.errorCode}")
-                if (resp.errorCode == 0) {
-                    isNavigating = false
-                    sink.onPushMsg(LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH, """{"isInNavi":false}""")
+                if (resp.errorCode == 0 || resp.errorCode == ERR_INVALID_STATE) {
+                    clearNavigationState("stop_navi", forcePush = true)
                 }
             }.onFailure {
                 logger("[CMD] stop_navi failed: ${it.message}")
@@ -709,11 +705,9 @@ class LegacyBridgeDispatcher(
     }
 
     private fun handleTurnInfo(resultJson: String?) {
+        if (!isNavigating) return
         val first = runCatching { codec.parseTurnInfoList(resultJson) }.getOrNull()?.firstOrNull() ?: return
         lastTurnInfo = first
-        if (!isNavigating) {
-            markNavigating(true, "turn_info")
-        }
         sink.onPushMsg(
             LegacyCmdConstants.TOPIC_BRIDGE_TBT,
             translator.toBridgeTbtPushJson(lastTurnInfo, lastRemainInfo),
@@ -721,11 +715,9 @@ class LegacyBridgeDispatcher(
     }
 
     private fun handleRemainInfo(resultJson: String?) {
+        if (!isNavigating) return
         val remain = runCatching { codec.parseRemainInfo(resultJson) }.getOrNull() ?: return
         lastRemainInfo = remain
-        if (!isNavigating) {
-            markNavigating(true, "remain_info")
-        }
         sink.onPushMsg(
             LegacyCmdConstants.TOPIC_BRIDGE_TBT,
             translator.toBridgeTbtPushJson(lastTurnInfo, lastRemainInfo),
@@ -733,6 +725,7 @@ class LegacyBridgeDispatcher(
     }
 
     private fun handleLaneInfo(resultJson: String?) {
+        if (!isNavigating) return
         val param = runCatching { codec.parseLaneInfoParam(resultJson) }.getOrNull() ?: return
         sink.onPushMsg(
             LegacyCmdConstants.TOPIC_BRIDGE_LANE,
@@ -753,7 +746,18 @@ class LegacyBridgeDispatcher(
         val normalized = resultJson?.trim()?.removeSurrounding("\"")?.lowercase() ?: return
         when (normalized) {
             "1", "true" -> markNavigating(true, "navi_status")
-            "0", "false" -> markNavigating(false, "navi_status")
+            "0", "false" -> clearNavigationState("navi_status")
+        }
+    }
+
+    private fun clearNavigationState(source: String, forcePush: Boolean = false) {
+        lastTurnInfo = null
+        lastRemainInfo = null
+        if (isNavigating || forcePush) {
+            isNavigating = false
+            logger("[NAVI_STATE] navigating=false source=$source")
+            sink.onPushMsg(LegacyCmdConstants.CMD_STARTSTOPNAVIPUSH, """{"isInNavi":false}""")
+            sink.onPushMsg(LegacyCmdConstants.TOPIC_BRIDGE_LANE, """{"enabled":false,"lanes":[]}""")
         }
     }
 
@@ -845,6 +849,7 @@ class LegacyBridgeDispatcher(
         const val SEARCH_TIMEOUT_MS = 10_000L
         const val SUBSCRIBE_RETRY_DELAY_MS = 2_000L
         const val MAX_SUBSCRIBE_RETRIES = 20
+        const val ERR_INVALID_STATE = 8
         const val ERR_DUPLICATE = 13
         private const val KEY_SUBSCRIBE_RETRY = "subscribe_retry"
     }
