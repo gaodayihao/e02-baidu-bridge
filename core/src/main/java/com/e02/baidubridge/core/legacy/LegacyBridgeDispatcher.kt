@@ -450,7 +450,7 @@ class LegacyBridgeDispatcher(
             runCatching {
                 val resp = gateway.setRoadCondition(enabled)
                 logger("[CMD] set_road_condition($enabled) err=${resp.errorCode}")
-                if (resp.errorCode == 0) {
+                if (resp.isOkOrDuplicate()) {
                     trafficEnabled = enabled
                     sink.onPushMsg(LegacyCmdConstants.CMD_TRAFFICONOFF_PUSH, """{"itsOn":$enabled}""")
                 }
@@ -470,7 +470,7 @@ class LegacyBridgeDispatcher(
             runCatching {
                 val resp = gateway.setMapShowMode(mode)
                 logger("[CMD] set_map_show_mode($mode) err=${resp.errorCode}")
-                if (resp.errorCode == 0) {
+                if (resp.isOkOrDuplicate()) {
                     mapViewMode = mode
                     sink.onPushMsg(LegacyCmdConstants.CMD_ROUTEVIEW_PUSH, """{"isNorth":${mode == 0}}""")
                 }
@@ -494,7 +494,7 @@ class LegacyBridgeDispatcher(
         return runCatching {
             val resp = gateway.setTtsOpen(ttsOpen)
             logger("[CMD] setMapQuite toggle muted=$targetMuted (set_ttsopen=$ttsOpen) err=${resp.errorCode}")
-            if (resp.errorCode == 0) {
+            if (resp.isOkOrDuplicate()) {
                 isMuted = targetMuted
                 sink.onPushMsg(LegacyCmdConstants.CMD_QUIET_STATE_PUSH, """{"isQuiet":$targetMuted}""")
                 true
@@ -837,11 +837,15 @@ class LegacyBridgeDispatcher(
         return raw == "true" || raw == "1"
     }
 
+    private fun ApiResponse.isOkOrDuplicate(): Boolean =
+        errorCode == 0 || errorCode == ERR_DUPLICATE
+
     companion object {
         const val BRIDGE_TOKEN = "e02-bridge-token"
         const val SEARCH_TIMEOUT_MS = 10_000L
         const val SUBSCRIBE_RETRY_DELAY_MS = 2_000L
         const val MAX_SUBSCRIBE_RETRIES = 20
+        const val ERR_DUPLICATE = 13
         private const val KEY_SUBSCRIBE_RETRY = "subscribe_retry"
     }
 }

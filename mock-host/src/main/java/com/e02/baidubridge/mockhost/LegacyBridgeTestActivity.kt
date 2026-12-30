@@ -98,6 +98,7 @@ class LegacyBridgeTestActivity : Activity() {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
+            isBound = false
             runOnUiThread { tvStatus.text = "LegacyBridge: 已断开" }
             appendLog("onServiceDisconnected: $name")
         }

@@ -101,9 +101,13 @@ class LegacyBridgeDispatcherTest {
             return ApiResponse(errorCode = 0)
         }
 
+        var roadConditionErrCode: Int = 0
+        var mapShowModeErrCode: Int = 0
+        var ttsOpenErrCode: Int = 0
+
         override fun setTtsOpen(open: Boolean): ApiResponse {
             calls.add("tts:$open")
-            return ApiResponse(errorCode = 0)
+            return ApiResponse(errorCode = ttsOpenErrCode)
         }
 
         override fun openMap(): ApiResponse {
@@ -128,12 +132,12 @@ class LegacyBridgeDispatcherTest {
 
         override fun setRoadCondition(enabled: Boolean): ApiResponse {
             calls.add("traffic:$enabled")
-            return ApiResponse(errorCode = 0)
+            return ApiResponse(errorCode = roadConditionErrCode)
         }
 
         override fun setMapShowMode(mode: Int): ApiResponse {
             calls.add("mode:$mode")
-            return ApiResponse(errorCode = 0)
+            return ApiResponse(errorCode = mapShowModeErrCode)
         }
 
         override fun startNaviToHomeOrCompany(isCompany: Boolean): ApiResponse {
@@ -371,6 +375,25 @@ class LegacyBridgeDispatcherTest {
         assertEquals(LegacyProtocolTranslator.NET_MODE_ONLINE_PRIORITY, sent?.netMode)
         assertEquals(30.2, sent?.centerPoint?.lat ?: 0.0, 1e-6)
         assertEquals(120.1, sent?.centerPoint?.lng ?: 0.0, 1e-6)
+    }
+
+    @Test
+    fun duplicateErr13_treatedAsSuccessForTrafficModeAndMute() {
+        gateway.roadConditionErrCode = LegacyBridgeDispatcher.ERR_DUPLICATE
+        gateway.mapShowModeErrCode = LegacyBridgeDispatcher.ERR_DUPLICATE
+        gateway.ttsOpenErrCode = LegacyBridgeDispatcher.ERR_DUPLICATE
+
+        dispatcher.setTraffic("""{"itsOn":true}""")
+        assertTrue(dispatcher.trafficEnabled)
+        assertTrue(sink.pushed.any { it.first == LegacyCmdConstants.CMD_TRAFFICONOFF_PUSH && it.second == """{"itsOn":true}""" })
+
+        dispatcher.setMapMode("""{"mode":2}""")
+        assertEquals(0, dispatcher.mapViewMode)
+        assertTrue(sink.pushed.any { it.first == LegacyCmdConstants.CMD_ROUTEVIEW_PUSH && it.second == """{"isNorth":true}""" })
+
+        assertTrue(dispatcher.setMapQuite("{}"))
+        assertTrue(dispatcher.isMuted)
+        assertTrue(sink.pushed.any { it.first == LegacyCmdConstants.CMD_QUIET_STATE_PUSH && it.second == """{"isQuiet":true}""" })
     }
 
     @Test

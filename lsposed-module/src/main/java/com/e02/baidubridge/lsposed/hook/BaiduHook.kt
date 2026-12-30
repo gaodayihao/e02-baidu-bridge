@@ -51,10 +51,11 @@ object BaiduHook {
                             return
                         }
                         val ctx = AndroidAppHelper.currentApplication()
-                        val pkg = runCatching { ctx?.packageManager?.getNameForUid(uid) }.getOrNull()
-                        if (pkg != null && allowedPackages.contains(pkg)) {
-                            if (loggedAllowedCallers.add("uid:$pkg")) {
-                                BridgeLogger.log("BaiduHook", "LbsPackageValidator allowed uid=$uid ($pkg)")
+                        val pkgs = runCatching { ctx?.packageManager?.getPackagesForUid(uid) }.getOrNull().orEmpty()
+                        val matchedPkg = pkgs.firstOrNull { allowedPackages.contains(it) }
+                        if (matchedPkg != null) {
+                            if (loggedAllowedCallers.add("uid:$matchedPkg")) {
+                                BridgeLogger.log("BaiduHook", "LbsPackageValidator allowed uid=$uid ($matchedPkg)")
                             }
                             param.result = true
                         }
