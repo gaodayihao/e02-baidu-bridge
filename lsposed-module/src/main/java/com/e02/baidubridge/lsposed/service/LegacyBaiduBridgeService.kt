@@ -466,6 +466,11 @@ class LegacyBaiduBridgeService : Service() {
     }
 
     private fun ensureBaiduConnected() {
+        val settings = BridgeConfig.readInBridge(applicationContext)
+        if (!settings.isBaiduMode) {
+            BridgeLogger.log(SCOPE, "ensureBaiduConnected skipped: activeMap=${settings.activeMap}")
+            return
+        }
         if (!::lbsClient.isInitialized) return
         if (lbsClient.isConnected || isConnecting) return
         isConnecting = true

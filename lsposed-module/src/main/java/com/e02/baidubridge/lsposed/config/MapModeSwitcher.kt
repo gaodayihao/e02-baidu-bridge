@@ -75,6 +75,8 @@ object MapModeSwitcher {
         }
 
         restartNaviService(onLog)
+        val killBridge = execSu("pkill -f '${BridgeConfig.MODULE_PACKAGE}:bridge' 2>/dev/null || true")
+        onLog("清理残留 :bridge 进程: exit=${killBridge.exitCode} ${killBridge.output}".trim())
         onLog("已切回原厂高德模式")
         return true
     }
