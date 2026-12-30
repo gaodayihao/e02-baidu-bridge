@@ -6,8 +6,9 @@
 | --- | --- | --- |
 | **M0：逆向调研与协议定稿** | **已完成** | 完成 E02 原厂 ROM 与百度 `22.2.1` 协议分析，**完成零信任敌对审核并修正全部 P0/P1 盲区** |
 | **M1：桌面 Mock 与百度 Core** | **已完成** | PC Android 9 模拟器跑通 `LBSApiService`、冷启动后台搜索与出图、TBT/ETA/车道线/限速及 **双 `drawCoDriveMap`（3D 车头朝上 + 精确偏移）** |
-| **M2：E02 语音 + 切换 + TBT** | **代码已打包（待实车验证）** | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音（含途经点/回家去公司）、TBT 诱导与 12 声道 |
-| **M3：动态底图卡片 + 仪表飞屏** | 待开始 | `MapSurfaceManager` + 事件 `3105` 接通卡片底图；桥接侧自建 `Presentation` 实现仪表全屏投屏 |
+| **M2：E02 语音 + 切换 + TBT** | **代码已打包（转向 M2.5 重构）** | LSPosed 接管 `XSFNaviService` 默认地图与状态机，打通语音（含途经点/回家去公司）、TBT 诱导与 12 声道 |
+| **M2.5：薄 Hook + 独立中间层重构** | **方案已过审修订（待实施）** | 仅保留 3 块确定性底座 Hook，将 `INaviautoAPIService`（含 5 条 `bdmapauto://` 绕路指令）重定向至 `:bridge` 独立中间层 Service，100% 捕获指令并收敛 M3 双屏控制（见 [04_m25_thin_bridge_architecture.md](docs/04_m25_thin_bridge_architecture.md)） |
+| **M3：动态底图卡片 + 仪表飞屏** | 待开始 | 中间层 `ScreenCoordinator` 统一托管：卡片 `Surface` 零拷贝转交 + `MapSurfaceManager`/事件 `3105`；自建 `1280×480` 仪表 `Presentation` |
 
 ---
 
@@ -61,6 +62,17 @@
 - [ ] **补齐长尾语音与卡片控制指令**（M2 已接核心搜地址/周边搜/算路/添加途经点/回家去公司/打开地图/取消导航，后续按需在 `XsfNaviHook` 补挂钩）：桌面卡片「静音 / 取消静音」按钮、语音「沿途搜」、「切换路线 / 避开拥堵」、「放大 / 缩小地图」
 - [ ] **实车校正冷门转向箭头与车道线编码**：实车跑一圈对照 logcat，核对 `E02NavMapper` 中百度 `22.2.1` 个别复杂转向（如环岛、左右合流、调头）与车道组合的 `turnKind` / `LaneDirection` 映射
 - [x] **实车验证导航 TTS 混音通道**：2026-12-29 实车验证百度 `22.2.1` 开箱即走 12 声道，可直接用方向盘调节导航音量（无需额外音频路由 Hook）
+
+---
+
+## M2.5 任务清单（薄 Hook + 独立中间层重构）
+
+> 架构设计定稿于 [docs/04_m25_thin_bridge_architecture.md](docs/04_m25_thin_bridge_architecture.md)（2026-12-30 `/grill-me` 拍板：单 APK `:bridge` 独立进程、AIDL `onPushMsg` 扩展 3 个无损主题、M3 渲染全收敛至中间层、一次配齐 ~20 个高频命令、直接替换旧重型 Hook）。
+
+- [ ] 工程配置（`build.gradle.kts` 开启 `aidl = true` + 添加 `junit`/`org.json`）、`BridgeConfig.readInBridge()` 与 `BridgeLogger` 多进程加固；还原 `INaviautoAPIService.aidl`（62 个 TRANSACTION）与 `IOnMessageListener.aidl`，编写 `LegacyProtocolTranslator`（覆盖全部 ~20 个高频命令、枚举/1e5 坐标转换 + `e02_bridge_tbt/speed/lane` 无损主题）+ JVM 单元测试
+- [ ] 实现并导出 `LegacyBaiduBridgeService`（`android:process=":bridge"`、`callingUid` 白名单、含 `err=10` 引擎延迟订阅与自愈、未实现接口 `[UNHANDLED]` 日志兜底），并在雷电模拟器（`emulator-5554`，LSPosed 启用或 platform 签名）直连官方百度 `22.2.1` 完成 AIDL 全链路联调
+- [ ] 瘦身 `XsfNaviHook.kt`（保留默认地图锁、`core.impl.a.a()` `bindService` 重定向、`sendNotification` + `a.b(uri)` 导回 5 条 `bdmapauto://` 绕路指令、`b.a(topic, msg)` 3 主题转发、`b.a()/b.b()/b.c()` 空拦截），移除旧重型 `BaiduMapProxy` 业务 Hook 与 `BaiduBridgeController.kt`；优化 `BaiduHook.kt` 遍历 `getPackagesForUid(uid)`
+- [ ] 实车全量验收（语音全套、卡片回家/去公司/搜索框/静音、仪表与卡片 TBT/ETA/车道线/限速/HEV 绿叶），并检查 `[UNHANDLED]` 日志确认无遗漏高频命令
 
 ---
 
