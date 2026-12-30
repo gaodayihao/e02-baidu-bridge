@@ -6,6 +6,7 @@ import com.e02.baidubridge.core.protocol.BaiduFunctions
 import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
 import com.e02.baidubridge.core.protocol.BaseSearchPoi
 import com.e02.baidubridge.core.protocol.RemainInfo
+import com.e02.baidubridge.core.protocol.RoutePlanParams
 import com.e02.baidubridge.core.protocol.TurnInfo
 import java.util.concurrent.ConcurrentHashMap
 
@@ -25,7 +26,14 @@ class LegacyBridgeDispatcher(
     private val scheduler: TaskScheduler,
     private val logger: (String) -> Unit = {},
     private val onEnsureConnected: () -> Unit = {},
+    private val onBringBaiduToForeground: () -> Unit = {},
+    private val favoriteCache: FavoriteCache = object : FavoriteCache {},
 ) {
+    interface FavoriteCache {
+        fun load(isCompany: Boolean): BaseSearchPoi? = null
+        fun save(isCompany: Boolean, poi: BaseSearchPoi) {}
+    }
+
     interface MessageSink {
         fun onMsgArrive(cmd: String, reqId: String, msg: String)
         fun onPushMsg(topic: String, msg: String)
@@ -210,6 +218,7 @@ class LegacyBridgeDispatcher(
                         val fallback = gateway.openMap()
                         logger("[CMD] open_search_page fallback open_map err=${fallback.errorCode}")
                     }
+                    onBringBaiduToForeground()
                     if (env.reqId.isNotEmpty()) {
                         sink.onMsgArrive(cmd, env.reqId, "[]")
                     }
@@ -278,6 +287,7 @@ class LegacyBridgeDispatcher(
             runCatching {
                 val resp = gateway.routePlan(route)
                 logger("[CMD] route_plan end='${route.end.name}' vias=${route.vias.size} err=${resp.errorCode}")
+                onBringBaiduToForeground()
             }.onFailure {
                 logger("[CMD] route_plan failed: ${it.message}")
             }
@@ -296,6 +306,14 @@ class LegacyBridgeDispatcher(
             runCatching {
                 val resp = gateway.startNaviToHomeOrCompany(isCompany)
                 logger("[CMD] start_navi_to_homeorcompany(isCompany=$isCompany) err=${resp.errorCode}")
+                if (resp.errorCode != 0) {
+                    val cached = favoriteCache.load(isCompany)
+                    if (cached != null && cached.location != null) {
+                        val fbResp = gateway.routePlan(RoutePlanParams(end = cached))
+                        logger("[CMD] start_navi_to_homeorcompany fallback route_plan '${cached.name}' err=${fbResp.errorCode}")
+                    }
+                }
+                onBringBaiduToForeground()
             }.onFailure {
                 logger("[CMD] start_navi_to_homeorcompany failed: ${it.message}")
             }
@@ -380,16 +398,19 @@ class LegacyBridgeDispatcher(
         scheduler.executeAsync {
             if (!gateway.isConnected) {
                 onEnsureConnected()
+                onBringBaiduToForeground()
                 return@executeAsync
             }
             runCatching {
                 val resp = gateway.openMap()
                 logger("[CMD] open_map err=${resp.errorCode}")
+                onBringBaiduToForeground()
                 if (resp.errorCode == 0) {
                     sink.onPushMsg(LegacyCmdConstants.CMD_INOUTMAP, """{"result":true}""")
                 }
             }.onFailure {
                 logger("[CMD] open_map failed: ${it.message}")
+                onBringBaiduToForeground()
             }
         }
     }
@@ -511,14 +532,23 @@ class LegacyBridgeDispatcher(
         scheduler.executeAsync {
             if (!gateway.isConnected) {
                 onEnsureConnected()
-                sink.onMsgArrive(cmd, env.reqId, "[]")
+                val cachedHome = favoriteCache.load(isCompany = false)
+                val cachedOffice = favoriteCache.load(isCompany = true)
+                sink.onMsgArrive(cmd, env.reqId, translator.toFavoriteListJson(cachedHome, cachedOffice))
                 return@executeAsync
             }
             ensureCoreListenersSubscribed("getFavoriteList")
             val homePoi = fetchHcPoi(isCompany = false)
             val officePoi = fetchHcPoi(isCompany = true)
-            val json = translator.toFavoriteListJson(homePoi, officePoi)
-            logger("[CMD] getFavoriteList home=${homePoi != null} office=${officePoi != null}")
+            if (homePoi != null) favoriteCache.save(isCompany = false, poi = homePoi)
+            if (officePoi != null) favoriteCache.save(isCompany = true, poi = officePoi)
+            val resolvedHome = homePoi ?: favoriteCache.load(isCompany = false)
+            val resolvedOffice = officePoi ?: favoriteCache.load(isCompany = true)
+            val json = translator.toFavoriteListJson(resolvedHome, resolvedOffice)
+            logger(
+                "[CMD] getFavoriteList home=${resolvedHome != null} office=${resolvedOffice != null} " +
+                    "(liveHome=${homePoi != null} liveOffice=${officePoi != null})",
+            )
             sink.onMsgArrive(cmd, env.reqId, json)
         }
     }
@@ -539,6 +569,7 @@ class LegacyBridgeDispatcher(
                 val resp = gateway.setHomeOrCompanyInfo(hcParams)
                 logger("[CMD] set_hcinfo hcType=${hcParams.hcType} name='${hcParams.hcInfo.name}' err=${resp.errorCode}")
                 if (resp.errorCode == 0) {
+                    favoriteCache.save(isCompany = hcParams.hcType == 1, poi = hcParams.hcInfo)
                     sink.onMsgArrive(cmd, env.reqId, """{"result":true}""")
                 } else {
                     sink.onError(env.reqId, LegacyCmdConstants.ERROR_CMD_NOT_EXECUTE, resp.errorMessage ?: "set_hcinfo failed")

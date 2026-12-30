@@ -1,6 +1,8 @@
 package com.e02.baidubridge.lsposed.service
 
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.Handler
@@ -17,6 +19,7 @@ import com.e02.baidubridge.core.legacy.LegacyBridgeDispatcher
 import com.e02.baidubridge.core.legacy.LegacyCmdConstants
 import com.e02.baidubridge.core.protocol.ApiResponse
 import com.e02.baidubridge.core.protocol.BaiduProtocolCodec
+import com.e02.baidubridge.core.protocol.BaseSearchPoi
 import com.e02.baidubridge.lsposed.BuildConfig
 import com.e02.baidubridge.lsposed.config.BridgeConfig
 import com.e02.baidubridge.lsposed.config.BridgeLogger
@@ -519,6 +522,23 @@ class LegacyBaiduBridgeService : Service() {
         screenCoordinator = ScreenCoordinator(applicationContext, mainHandler) { msg ->
             BridgeLogger.log("ScreenCoord", msg)
         }
+        val hcPrefs = getSharedPreferences(PREFS_HC_CACHE, Context.MODE_PRIVATE)
+        val favoriteCache = object : LegacyBridgeDispatcher.FavoriteCache {
+            override fun load(isCompany: Boolean): BaseSearchPoi? {
+                val key = if (isCompany) KEY_OFFICE_POI else KEY_HOME_POI
+                val raw = hcPrefs.getString(key, null) ?: return null
+                return runCatching { codec.gson.fromJson(raw, BaseSearchPoi::class.java) }.getOrNull()
+            }
+
+            override fun save(isCompany: Boolean, poi: BaseSearchPoi) {
+                val key = if (isCompany) KEY_OFFICE_POI else KEY_HOME_POI
+                runCatching {
+                    hcPrefs.edit().putString(key, codec.gson.toJson(poi)).apply()
+                }.onFailure {
+                    BridgeLogger.log(SCOPE, "favoriteCache save failed key=$key: ${it.message}")
+                }
+            }
+        }
         dispatcher = LegacyBridgeDispatcher(
             gateway = lbsClient,
             codec = codec,
@@ -526,6 +546,8 @@ class LegacyBaiduBridgeService : Service() {
             scheduler = taskScheduler,
             logger = { msg -> BridgeLogger.log(SCOPE, msg) },
             onEnsureConnected = { ensureBaiduConnected() },
+            onBringBaiduToForeground = { bringBaiduToForeground() },
+            favoriteCache = favoriteCache,
         )
         lbsClient.setCallback(object : BaiduLbsClient.Callback {
             override fun onConnected(workKeyBase64: String) {
@@ -618,6 +640,18 @@ class LegacyBaiduBridgeService : Service() {
         }
     }
 
+    private fun bringBaiduToForeground() {
+        runCatching {
+            val intent = Intent().apply {
+                component = ComponentName(BaiduLbsClient.BAIDU_PACKAGE, MAPS_ACTIVITY_CLASS)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            applicationContext.startActivity(intent)
+        }.onFailure {
+            BridgeLogger.log(SCOPE, "bringBaiduToForeground failed: ${it.message}")
+        }
+    }
+
     private fun enforceCallerAllowed(methodName: String) {
         val callingUid = Binder.getCallingUid()
         if (callingUid == Process.myUid()) return
@@ -650,7 +684,11 @@ class LegacyBaiduBridgeService : Service() {
         private const val SCOPE = "BridgeService"
         private const val PKG_XSF_NAVISERVICE = "ecarx.naviservice"
         private const val PKG_MOCK_HOST = "com.e02.baidubridge.mockhost"
+        private const val MAPS_ACTIVITY_CLASS = "com.baidu.baidumaps.MapsActivity"
+        private const val PREFS_HC_CACHE = "e02_bridge_hc_cache"
+        private const val KEY_HOME_POI = "home_poi"
+        private const val KEY_OFFICE_POI = "office_poi"
         private const val KEY_CONNECT_TIMEOUT = "lbs_connect_timeout"
-        private const val CONNECT_TIMEOUT_MS = 5_000L
+        private const val CONNECT_TIMEOUT_MS = 15_000L
     }
 }

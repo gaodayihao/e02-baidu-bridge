@@ -142,9 +142,11 @@ class LegacyBridgeDispatcherTest {
             return ApiResponse(errorCode = mapShowModeErrCode)
         }
 
+        var hcNaviErrCode: Int = 0
+
         override fun startNaviToHomeOrCompany(isCompany: Boolean): ApiResponse {
             calls.add("hc_navi:$isCompany")
-            return ApiResponse(errorCode = 0)
+            return ApiResponse(errorCode = hcNaviErrCode)
         }
 
         override fun getHomeOrCompanyInfo(isCompany: Boolean): ApiResponse {
@@ -202,6 +204,8 @@ class LegacyBridgeDispatcherTest {
     private lateinit var scheduler: FakeScheduler
     private val logs = mutableListOf<String>()
     private var ensureConnectedCount = 0
+    private var bringToForegroundCount = 0
+    private val cachedFavorites = mutableMapOf<Boolean, BaseSearchPoi>()
     private lateinit var dispatcher: LegacyBridgeDispatcher
     private val gson = Gson()
 
@@ -212,12 +216,21 @@ class LegacyBridgeDispatcherTest {
         scheduler = FakeScheduler()
         logs.clear()
         ensureConnectedCount = 0
+        bringToForegroundCount = 0
+        cachedFavorites.clear()
         dispatcher = LegacyBridgeDispatcher(
             gateway = gateway,
             sink = sink,
             scheduler = scheduler,
             logger = { logs.add(it) },
             onEnsureConnected = { ensureConnectedCount++ },
+            onBringBaiduToForeground = { bringToForegroundCount++ },
+            favoriteCache = object : LegacyBridgeDispatcher.FavoriteCache {
+                override fun load(isCompany: Boolean): BaseSearchPoi? = cachedFavorites[isCompany]
+                override fun save(isCompany: Boolean, poi: BaseSearchPoi) {
+                    cachedFavorites[isCompany] = poi
+                }
+            },
         )
     }
 
@@ -484,5 +497,54 @@ class LegacyBridgeDispatcherTest {
         )
         assertTrue(logs.any { it.contains("[UNHANDLED] getAllHistoryRoute") })
         assertEquals(Triple("cmd_getAllHistoryRoutes", "h1", "[]"), sink.arrived.last())
+    }
+
+    @Test
+    fun foregroundLaunch_triggeredForEnterMapNaviHcRoutePlanAndBlankSearch() {
+        dispatcher.enterMap("{}")
+        assertEquals(1, bringToForegroundCount)
+
+        gateway.isConnected = false
+        dispatcher.enterMap("{}")
+        assertEquals(2, bringToForegroundCount)
+        assertEquals(1, ensureConnectedCount)
+
+        gateway.isConnected = true
+        dispatcher.naviRouteHc("""{"type":0}""")
+        assertEquals(3, bringToForegroundCount)
+
+        dispatcher.routePlan("""{"d_name":"西湖","d_lat":"30.25","d_lng":"120.15"}""")
+        assertEquals(4, bringToForegroundCount)
+
+        dispatcher.searchKeyword("""{"reqId":"s0","cmd":"cmd_searchKeyword","keyword":""}""")
+        assertEquals(5, bringToForegroundCount)
+    }
+
+    @Test
+    fun favoriteCache_savesLivePoiFallsBackOnColdBootAndInNaviHcFallback() {
+        gateway.homePoiJson = """{"uid":"h1","name":"我的家","address":"家路1号","location":{"lat":22.25,"lng":113.55}}"""
+        gateway.officePoiJson = """{"uid":"o1","name":"我的公司","address":"公司路2号","location":{"lat":22.28,"lng":113.52}}"""
+        dispatcher.getFavoriteList("""{"reqId":"f1","cmd":"cmd_getFavoriteList"}""")
+        assertEquals("我的家", cachedFavorites[false]?.name)
+        assertEquals("我的公司", cachedFavorites[true]?.name)
+
+        // Simulate cold boot after reboot where Baidu get_hcinfo returns null
+        gateway.homePoiJson = null
+        gateway.officePoiJson = null
+        dispatcher.getFavoriteList("""{"reqId":"f2","cmd":"cmd_getFavoriteList"}""")
+        assertTrue(sink.arrived.last().third.contains("我的家"))
+        assertTrue(sink.arrived.last().third.contains("我的公司"))
+
+        // Also when disconnected, cached favorites are still returned
+        gateway.isConnected = false
+        dispatcher.getFavoriteList("""{"reqId":"f3","cmd":"cmd_getFavoriteList"}""")
+        assertTrue(sink.arrived.last().third.contains("我的家"))
+
+        // When start_navi_to_homeorcompany fails, fall back to routePlan with cached POI
+        gateway.isConnected = true
+        gateway.hcNaviErrCode = 8
+        dispatcher.naviRouteHc("""{"type":0}""")
+        assertTrue(gateway.calls.contains("hc_navi:false"))
+        assertTrue(gateway.calls.contains("route_plan:我的家:0"))
     }
 }
