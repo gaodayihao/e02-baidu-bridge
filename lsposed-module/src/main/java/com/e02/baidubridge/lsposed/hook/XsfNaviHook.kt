@@ -42,6 +42,12 @@ object XsfNaviHook {
     @Volatile
     private var lastSentRoadKey: String = ""
 
+    @Volatile
+    private var loggedRoadInfoOk: Boolean = false
+
+    @Volatile
+    private var loggedElecSpeedOk: Boolean = false
+
     private val bypassedNotifications = mapOf(
         "cmd_enterMap" to "enterMap",
         "cmd_naviRouteHc" to "naviRouteHc",
@@ -367,9 +373,19 @@ object XsfNaviHook {
             val roadInfoCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo\$RoadInfo", cl)
             val info = XposedHelpers.newInstance(infoCls)
             XposedHelpers.callMethod(info, "setMapVendor", VENDOR_BAIDU)
-            val roadInfo = XposedHelpers.newInstance(roadInfoCls, info, roadName, roadType)
+            val ctor = XposedHelpers.findConstructorExact(
+                roadInfoCls,
+                infoCls,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+            )
+            val roadInfo = ctor.newInstance(info, roadName, roadType)
             XposedHelpers.callMethod(info, "setRoadInfo", roadInfo)
             postBusEvent(cl, EVT_SPEED_LIMIT_CLIENT, info)
+            if (!loggedRoadInfoOk) {
+                loggedRoadInfoOk = true
+                BridgeLogger.log(SCOPE, "postRoadInfoSpeedLimit OK road='$roadName' roadType=$roadType")
+            }
         }.onFailure {
             BridgeLogger.log(SCOPE, "postRoadInfoSpeedLimit failed: ${it.message}")
         }
@@ -385,9 +401,21 @@ object XsfNaviHook {
             val elecCls = XposedHelpers.findClass("com.ecarx.sdk.navi.model.client.SpeedLimitInfo\$ElecLimitingInfo", cl)
             val info = XposedHelpers.newInstance(infoCls)
             XposedHelpers.callMethod(info, "setMapVendor", VENDOR_BAIDU)
-            val elec = XposedHelpers.newInstance(elecCls, info, 0.0, 0.0, 0, speedLimit)
+            val ctor = XposedHelpers.findConstructorExact(
+                elecCls,
+                infoCls,
+                Double::class.javaPrimitiveType,
+                Double::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+            val elec = ctor.newInstance(info, 0.0, 0.0, 0, speedLimit)
             XposedHelpers.callMethod(info, "setElecLimitingInfo", elec)
             postBusEvent(cl, EVT_SPEED_LIMIT_CLIENT, info)
+            if (!loggedElecSpeedOk) {
+                loggedElecSpeedOk = true
+                BridgeLogger.log(SCOPE, "postElecSpeedLimit OK speedLimit=$speedLimit")
+            }
         }.onFailure {
             BridgeLogger.log(SCOPE, "postElecSpeedLimit failed: ${it.message}")
         }
